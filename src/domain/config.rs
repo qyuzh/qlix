@@ -14,6 +14,11 @@ pub struct AppConfig {
     pub max_results: usize,
     /// Whether the launcher hides when the window loses focus.
     pub hide_on_focus_lost: bool,
+    /// Seconds to keep the GPUI process warm after the launcher hides.
+    ///
+    /// A warm process makes the next toggle immediate. Set this to zero to exit
+    /// the UI process as soon as the window hides and release memory instantly.
+    pub ui_warm_timeout_secs: u64,
     /// File indexing settings.
     pub index: IndexConfig,
 }
@@ -25,6 +30,7 @@ impl Default for AppConfig {
             hotkey: "<Super>space".to_string(),
             max_results: 80,
             hide_on_focus_lost: true,
+            ui_warm_timeout_secs: 30,
             index: IndexConfig::default(),
         }
     }

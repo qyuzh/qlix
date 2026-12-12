@@ -52,7 +52,13 @@ impl FileIndexer {
         });
 
         let existing = self.database.count().await?;
-        if rebuild || existing == 0 {
+        if !rebuild && existing > 0 {
+            debug!(entries = existing, "reusing persistent file index");
+            self.send_status(IndexStatus::Ready { entries: existing });
+            return Ok(());
+        }
+
+        if rebuild {
             self.database.clear().await?;
         }
         let mut processed = 0_u64;

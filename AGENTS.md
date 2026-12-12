@@ -8,8 +8,13 @@ Rust 2024.
 
 ## Product constraints
 
-- The launcher is a resident desktop process.
-- GPUI Kit owns the UI and must stay on the main thread.
+- A lightweight resident daemon owns D-Bus, global shortcuts, file indexing, and
+  filesystem watching.
+- GPUI runs only in a short-lived UI process. The UI removes its window when
+  hidden and exits after a configurable warm grace period (30 seconds by
+  default) so repeated toggles stay immediate without keeping GPU resources
+  resident indefinitely.
+- GPUI Kit owns the UI and must stay on the UI process's main thread.
 - Tokio owns background I/O, indexing, database work, D-Bus, and process launch.
 - Never block the GPUI main thread with filesystem scans or SQLite calls.
 - The first supported target is Ubuntu 26.04 with GNOME Wayland. X11 and other
@@ -24,6 +29,8 @@ Rust 2024.
 - Built-in session actions are fixed, allow-listed commands. They must use
   `gnome-session-quit` with confirmation prompting enabled and must never
   execute text entered in the search field as a command.
+- The resident daemon must not initialize GPUI, wgpu, Vulkan, or font atlases.
+  Keep idle daemon memory bounded and cap inotify directory watches.
 
 ## Rust documentation policy
 
@@ -91,5 +98,6 @@ The initial implementation is the M0/M1 skeleton:
 5. Single-instance toggle path.
 6. File index schema and initial indexing foundation.
 7. Built-in logout, restart, and power-off actions.
+8. Lightweight daemon with an on-demand UI process.
 
 File indexing should remain asynchronous and must not delay first paint.

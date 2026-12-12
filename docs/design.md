@@ -2,30 +2,36 @@
 
 ## 1. Architecture summary
 
-The project is a modular monolith:
+The project uses a lightweight resident daemon plus a short-lived UI process:
 
 ```text
-GPUI main thread
-  LauncherView
-    InputState
-    result list
-    keyboard actions
-        |
-        | AppEvent / SearchRequest
-        v
-Tokio runtime
-  AppRegistry
-  SearchService
-  FileIndex
-  Indexer
-  LauncherService
-  HotkeyService
-  SingleInstanceService
+com.qyuzh.qlix.Launcher daemon
+  Tokio runtime
+    D-Bus Toggle/Show/Hide
+    GlobalShortcuts portal
+    File indexer
+    Bounded filesystem watcher
+
+          Toggle / Show
+                |
+                v
+com.qyuzh.qlix.UI process (visible, then warm for a short grace period)
+  GPUI main thread
+    LauncherView
+      InputState
+      result list
+      keyboard actions
+  Tokio runtime
+    AppRegistry
+    SearchService
+    LauncherService
 ```
 
-GPUI owns rendering and focus. Tokio owns blocking and I/O-heavy work. The two
-sides communicate through runtime-agnostic channels. The UI never calls a
-blocking filesystem or SQLite API directly.
+The daemon never initializes GPUI or wgpu. Pressing the global shortcut causes
+the daemon to either signal an existing UI process or spawn a new one. Hiding
+the launcher exits the UI process immediately, releasing GPU driver mappings,
+font atlases, and renderer memory. Both processes are single-instance through
+separate D-Bus names.
 
 ## 2. Module layout
 
@@ -63,18 +69,26 @@ SQLite only. `platform/linux` contains XDG and desktop integration.
 
 ## 3. Startup sequence
 
-1. Parse command-line arguments.
-2. Load `AppConfig` from TOML.
-3. Initialize tracing and the non-blocking log writer.
-4. Build the Tokio runtime.
-5. Open the SQLite index and run migrations.
-6. Discover desktop applications.
-7. Start the file indexer in the background.
-8. Start the global shortcut service.
-9. Start the single-instance D-Bus service.
-10. Open the GPUI window.
-11. If `--toggle` was passed, send a toggle request to the existing instance and
-    exit.
+Daemon startup (`qlix --hidden`):
+
+1. Load configuration and initialize tracing.
+2. Build a four-worker Tokio runtime.
+3. Acquire `com.qyuzh.qlix.Launcher` and start the D-Bus interface.
+4. Open SQLite and reuse an existing persistent file index.
+5. Start the GlobalShortcuts portal listener.
+6. Start a bounded, exclusion-aware filesystem watcher.
+7. Wait for Toggle/Show/Hide commands without starting GPUI.
+
+UI startup (`qlix --ui`):
+
+1. Acquire `com.qyuzh.qlix.UI` to reject duplicate UI processes.
+2. Open SQLite and discover desktop applications.
+3. Initialize GPUI, fonts, wgpu, and the single launcher window.
+4. Remove the window when hidden or when a result is launched.
+5. Exit after `ui_warm_timeout_secs` if no new Show/Toggle request arrives.
+
+`qlix --toggle` first asks the daemon to toggle. If the daemon is absent, it
+starts `qlix --hidden`, waits for its D-Bus name, and then sends the request.
 
 ## 4. UI model
 
@@ -99,14 +113,15 @@ Keyboard actions:
 | Shift+Enter | reveal selected application desktop file |
 | Esc | hide launcher |
 | Ctrl+R | rebuild index |
-| Ctrl+Q | quit resident process |
+| Ctrl+Q | quit the UI process |
 
 The window is a normal undecorated GPUI window centered on the active display.
 It must not rely on `wlr-layer-shell` because the primary target is GNOME.
 GPUI's process-wide `App::hide` is not implemented on Linux, so hiding the
-launcher closes its window. The application uses `QuitMode::Explicit`, which
-keeps the GPUI event loop alive with no window present; the next toggle opens a
-fresh launcher window.
+launcher closes its window. The UI process remains warm for 30 seconds by
+default, making a quick second toggle immediate. If it is not reused within
+that window, the process exits and releases GPU, font, and renderer memory.
+The daemon remains alive throughout.
 
 ## 5. Search pipeline
 
@@ -242,9 +257,16 @@ in the desktop environment's keyboard settings.
 
 ### Single instance
 
-The resident process owns a D-Bus name. A second invocation calls `Toggle` on
-the existing service and exits. The D-Bus name is also the stable application
-identity used by the portal.
+The resident daemon owns `com.qyuzh.qlix.Launcher`. A second invocation calls
+Toggle, Show, or Hide on that service and exits. While visible, the UI process
+owns `com.qyuzh.qlix.UI`; this prevents duplicate windows and lets a second
+toggle close the visible UI. The daemon D-Bus name is also the stable
+application identity used by the portal.
+
+The watcher uses non-recursive inotify watches over only directories accepted
+by the index exclusion rules. A 16,384-directory cap prevents the bookkeeping
+and kernel watch tables from consuming hundreds of megabytes or exhausting the
+system limit.
 
 ### Window behavior
 

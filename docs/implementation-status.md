@@ -12,9 +12,13 @@
 - File index schema with SQLite FTS5 trigram search.
 - Parallel `ignore` walker with path-component exclusions.
 - Initial full index, persistent cache reuse, and `--rebuild-index`.
-- Debounced `notify` filesystem watcher for incremental updates.
-- D-Bus single-instance toggle.
-- Linux-safe window hide/show through `QuitMode::Explicit` and an on-demand window controller; no keep-alive window appears in the window switcher.
+- Debounced, exclusion-aware `notify` watcher with a bounded directory-watch
+  count for incremental updates.
+- Lightweight resident daemon that does not initialize GPUI or GPU resources.
+- Short-lived GPUI UI process with a configurable 30-second warm grace period,
+  so quick reopen operations skip GPU initialization.
+- Separate daemon/UI D-Bus names for single-instance toggling and duplicate-UI
+  prevention.
 - Search input is focused immediately and again after the first frame.
 - Compact 56 px rounded search-only window that expands to a 520 px dark result panel only while the query is non-empty.
 - Launcher window origin is positioned above the vertical center of the active display.
@@ -32,5 +36,9 @@
 - File search currently targets names and paths, not file contents.
 - The watcher handles common local filesystem events but does not yet expose
   watcher-overflow recovery state in the UI.
+- When the directory-watch cap is reached, changes outside the watched subset
+  require an index rebuild to become visible.
+- The first launcher show after the UI process has exited pays GPU/font
+  initialization cost before the window can paint.
 - Multi-monitor placement is delegated to the compositor.
 - No settings UI yet; configuration is TOML-only.

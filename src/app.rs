@@ -1,12 +1,15 @@
 //! Application wiring shared by the binary entry point.
 
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, KeyBinding,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, KeyBinding, Task,
     WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowOptions,
 };
-use tracing::error;
+use tracing::{error, info};
 
 use crate::{
     domain::{
@@ -51,57 +54,46 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// Starts the persistent window controller.
+/// Starts the short-lived launcher UI controller.
 ///
-/// GPUI's `App::hide` is a no-op on Linux, so hiding the launcher closes its
-/// window and showing it creates a fresh window. The controller owns the
-/// window handle and remains alive when no launcher window exists.
-pub fn start_controller(
+/// The process owns a single visible window. Any hide or quit request removes
+/// that window and exits the UI process, leaving the lightweight daemon alive.
+pub fn start_ui(
     cx: &mut App,
     services: LauncherServices,
     ui_events: flume::Sender<AppEvent>,
     ui_event_rx: flume::Receiver<AppEvent>,
     control_events: flume::Sender<ControlEvent>,
     control_rx: flume::Receiver<ControlEvent>,
-    initially_visible: bool,
+    warm_timeout: Duration,
 ) {
     cx.spawn(async move |cx| {
-        let mut window = None;
         let mut generation_seed = 0_u64;
-
-        if initially_visible {
-            window = open_launcher_window(
-                cx,
-                services.clone(),
-                ui_events.clone(),
-                ui_event_rx.clone(),
-                control_events.clone(),
-                generation_seed,
-            )
-            .await;
-            generation_seed = generation_seed.wrapping_add(1_000_000);
-        }
+        let mut window = open_launcher_window(
+            cx,
+            services.clone(),
+            ui_events.clone(),
+            ui_event_rx.clone(),
+            control_events.clone(),
+            generation_seed,
+        )
+        .await;
+        generation_seed = generation_seed.wrapping_add(1_000_000);
+        let mut idle_exit = None;
 
         while let Ok(event) = control_rx.recv_async().await {
             match event {
                 ControlEvent::Toggle => {
-                    if let Some(handle) = window.take() {
-                        if cx
-                            .update_window(handle, |_, window, _| window.remove_window())
-                            .is_err()
-                        {
-                            window = open_launcher_window(
-                                cx,
-                                services.clone(),
-                                ui_events.clone(),
-                                ui_event_rx.clone(),
-                                control_events.clone(),
-                                generation_seed,
-                            )
-                            .await;
-                            generation_seed = generation_seed.wrapping_add(1_000_000);
-                        }
+                    if window.is_some() {
+                        info!(
+                            timeout_secs = warm_timeout.as_secs(),
+                            "hiding launcher window"
+                        );
+                        remove_window(cx, &mut window);
+                        idle_exit = Some(schedule_ui_exit(cx, warm_timeout));
                     } else {
+                        info!("showing launcher from warm UI process");
+                        idle_exit.take();
                         window = open_launcher_window(
                             cx,
                             services.clone(),
@@ -115,23 +107,15 @@ pub fn start_controller(
                     }
                 }
                 ControlEvent::Show => {
-                    if let Some(handle) = window {
-                        if cx
+                    idle_exit.take();
+                    if let Some(handle) = window
+                        && cx
                             .update_window(handle, |_, window, _| window.activate_window())
                             .is_err()
-                        {
-                            window = open_launcher_window(
-                                cx,
-                                services.clone(),
-                                ui_events.clone(),
-                                ui_event_rx.clone(),
-                                control_events.clone(),
-                                generation_seed,
-                            )
-                            .await;
-                            generation_seed = generation_seed.wrapping_add(1_000_000);
-                        }
-                    } else {
+                    {
+                        window = None;
+                    }
+                    if window.is_none() {
                         window = open_launcher_window(
                             cx,
                             services.clone(),
@@ -145,11 +129,22 @@ pub fn start_controller(
                     }
                 }
                 ControlEvent::Hide => {
-                    if let Some(handle) = window.take() {
-                        let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+                    info!(
+                        timeout_secs = warm_timeout.as_secs(),
+                        "hiding launcher window"
+                    );
+                    remove_window(cx, &mut window);
+                    if warm_timeout.is_zero() {
+                        idle_exit.take();
+                        cx.update(|cx| cx.quit());
+                        break;
                     }
+                    idle_exit = Some(schedule_ui_exit(cx, warm_timeout));
                 }
                 ControlEvent::Quit => {
+                    info!("quitting launcher UI process");
+                    idle_exit.take();
+                    remove_window(cx, &mut window);
                     cx.update(|cx| cx.quit());
                     break;
                 }
@@ -157,6 +152,22 @@ pub fn start_controller(
         }
     })
     .detach();
+}
+
+/// Removes the visible launcher window while retaining the warm GPUI process.
+fn remove_window(cx: &mut AsyncApp, window: &mut Option<AnyWindowHandle>) {
+    if let Some(handle) = window.take() {
+        let _ = cx.update_window(handle, |_, window, _| window.remove_window());
+    }
+}
+
+/// Schedules the warm UI process to exit after the configured idle timeout.
+fn schedule_ui_exit(cx: &mut AsyncApp, timeout: Duration) -> Task<()> {
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(timeout).await;
+        info!("launcher UI warm timeout elapsed");
+        cx.update(|cx| cx.quit());
+    })
 }
 
 /// Opens a fresh launcher window and returns its handle.
@@ -170,6 +181,7 @@ async fn open_launcher_window(
 ) -> Option<AnyWindowHandle> {
     while ui_event_rx.try_recv().is_ok() {}
 
+    let started_at = Instant::now();
     let options = cx.update(launcher_window_options);
     let task = cx.open_window(options, move |window, cx| {
         window.set_window_title("Qlix");
@@ -191,7 +203,13 @@ async fn open_launcher_window(
     });
 
     match task.await {
-        Ok(handle) => Some(handle.into()),
+        Ok(handle) => {
+            info!(
+                elapsed_ms = started_at.elapsed().as_millis() as u64,
+                "launcher window ready"
+            );
+            Some(handle.into())
+        }
         Err(error) => {
             error!(%error, "failed to open launcher window");
             None

@@ -11,7 +11,7 @@ pub enum ControlEvent {
     Show,
     /// Hide the launcher.
     Hide,
-    /// Quit the resident process.
+    /// Quit the current UI or daemon process.
     Quit,
 }
 
