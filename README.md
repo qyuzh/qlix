@@ -1,4 +1,4 @@
-# ubuntu-launcher
+# Qlix
 
 A keyboard-first application and file launcher for Ubuntu 26.04.
 
@@ -32,5 +32,5 @@ Install a development build, desktop entry, and autostart entry:
 ```
 
 The XDG GlobalShortcuts portal requires a stable application ID. If the portal
-rejects the shortcut, bind `ubuntu-launcher --toggle` in GNOME keyboard
+rejects the shortcut, bind `qlix --toggle` in GNOME keyboard
 settings.

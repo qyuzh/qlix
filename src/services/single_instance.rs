@@ -10,11 +10,11 @@ use zbus::{
 use crate::domain::event::ControlEvent;
 
 /// Stable D-Bus service name used by the resident launcher.
-const SERVICE_NAME: &str = "io.github.ubuntu_launcher.Launcher";
+const SERVICE_NAME: &str = "com.qyuzh.qlix.Launcher";
 /// D-Bus object path exposing the launcher interface.
-const OBJECT_PATH: &str = "/io/github/ubuntu_launcher/Launcher";
+const OBJECT_PATH: &str = "/io/github/qlix/Launcher";
 /// D-Bus interface name.
-const INTERFACE_NAME: &str = "io.github.ubuntu_launcher.Launcher";
+const INTERFACE_NAME: &str = "com.qyuzh.qlix.Launcher";
 
 /// D-Bus interface used by secondary launcher invocations.
 struct LauncherInterface {
@@ -22,7 +22,7 @@ struct LauncherInterface {
     events: flume::Sender<ControlEvent>,
 }
 
-#[zbus::interface(name = "io.github.ubuntu_launcher.Launcher")]
+#[zbus::interface(name = "com.qyuzh.qlix.Launcher")]
 impl LauncherInterface {
     /// Toggles the resident launcher window.
     async fn toggle(&self) {

@@ -30,7 +30,7 @@ impl HotkeyService {
     /// failure is logged and leaves the `--toggle` CLI fallback available.
     pub async fn run(self) -> anyhow::Result<()> {
         let connection = ashpd::zbus::Connection::session().await?;
-        let app_id = "io.github.ubuntu_launcher.Launcher".try_into()?;
+        let app_id = "com.qyuzh.qlix".try_into()?;
         if let Err(error) =
             ashpd::register_host_app_with_connection(connection.clone(), app_id).await
         {
@@ -39,7 +39,7 @@ impl HotkeyService {
 
         let global_shortcuts = GlobalShortcuts::with_connection(connection).await?;
         let session = global_shortcuts.create_session(Default::default()).await?;
-        let shortcuts = [NewShortcut::new("toggle", "Show or hide Ubuntu Launcher")
+        let shortcuts = [NewShortcut::new("toggle", "Show or hide Qlix")
             .preferred_trigger(Some(self.hotkey.as_str()))];
         let request = global_shortcuts
             .bind_shortcuts(&session, &shortcuts, None, Default::default())

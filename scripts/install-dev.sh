@@ -8,33 +8,33 @@ AUTOSTART_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/autostart"
 
 cargo build --manifest-path "${ROOT_DIR}/Cargo.toml" --release
 mkdir -p "${BIN_DIR}" "${APPLICATIONS_DIR}" "${AUTOSTART_DIR}"
-install -m 0755 "${ROOT_DIR}/target/release/ubuntu-launcher" "${BIN_DIR}/ubuntu-launcher"
-cat > "${APPLICATIONS_DIR}/io.github.ubuntu_launcher.Launcher.desktop" <<DESKTOP
+install -m 0755 "${ROOT_DIR}/target/release/qlix" "${BIN_DIR}/qlix"
+cat > "${APPLICATIONS_DIR}/com.qyuzh.qlix.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Ubuntu Launcher
+Name=Qlix
 Comment=Search and launch applications and files
-Exec="${BIN_DIR}/ubuntu-launcher" --hidden
+Exec="${BIN_DIR}/qlix" --hidden
 Icon=system-search
 Terminal=false
 Categories=Utility;
 StartupNotify=false
-StartupWMClass=io.github.ubuntu_launcher.Launcher
+StartupWMClass=com.qyuzh.qlix
 DESKTOP
-chmod 0644 "${APPLICATIONS_DIR}/io.github.ubuntu_launcher.Launcher.desktop"
+chmod 0644 "${APPLICATIONS_DIR}/com.qyuzh.qlix.desktop"
 
-cat > "${AUTOSTART_DIR}/io.github.ubuntu_launcher.Launcher.desktop" <<DESKTOP
+cat > "${AUTOSTART_DIR}/com.qyuzh.qlix.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Ubuntu Launcher
-Comment=Start the resident Ubuntu launcher
-Exec="${BIN_DIR}/ubuntu-launcher" --hidden
+Name=Qlix
+Comment=Start the resident Qlix
+Exec="${BIN_DIR}/qlix" --hidden
 Terminal=false
 X-GNOME-Autostart-enabled=true
 DESKTOP
-chmod 0644 "${AUTOSTART_DIR}/io.github.ubuntu_launcher.Launcher.desktop"
+chmod 0644 "${AUTOSTART_DIR}/com.qyuzh.qlix.desktop"
 
-printf 'Installed %s\n' "${BIN_DIR}/ubuntu-launcher"
-printf 'Desktop entry: %s\n' "${APPLICATIONS_DIR}/io.github.ubuntu_launcher.Launcher.desktop"
-printf 'Autostart: %s\n' "${AUTOSTART_DIR}/io.github.ubuntu_launcher.Launcher.desktop"
-printf '\nIf the global shortcut portal is unavailable, bind this command in GNOME settings:\n  ubuntu-launcher --toggle\n'
+printf 'Installed %s\n' "${BIN_DIR}/qlix"
+printf 'Desktop entry: %s\n' "${APPLICATIONS_DIR}/com.qyuzh.qlix.desktop"
+printf 'Autostart: %s\n' "${AUTOSTART_DIR}/com.qyuzh.qlix.desktop"
+printf '\nIf the global shortcut portal is unavailable, bind this command in GNOME settings:\n  qlix --toggle\n'

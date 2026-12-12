@@ -2,7 +2,7 @@
 
 ## Project
 
-`ubuntu-launcher` is a keyboard-first application and file launcher for
+`Qlix` is a keyboard-first application and file launcher for
 Ubuntu 26.04 running GNOME on Wayland. The primary implementation language is
 Rust 2024.
 

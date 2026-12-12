@@ -5407,6 +5407,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5688da11ccf90d77535f99e6ea6db13c1c8930cfd0f48a28e00127750724006d"
 
 [[package]]
+name = "qlix"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ashpd",
+ "directories",
+ "flume 0.11.1",
+ "freedesktop-desktop-entry",
+ "freedesktop-icons",
+ "futures-util",
+ "gpui-kit",
+ "ignore",
+ "notify",
+ "nucleo-matcher",
+ "rusqlite",
+ "serde",
+ "shlex 1.3.0",
+ "tempfile",
+ "tokio",
+ "tokio-rusqlite",
+ "toml 0.9.12+spec-1.1.0",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "zbus 6.6.0",
+]
+
+[[package]]
 name = "qoi"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7284,35 +7313,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "ubuntu-launcher"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "ashpd",
- "directories",
- "flume 0.11.1",
- "freedesktop-desktop-entry",
- "freedesktop-icons",
- "futures-util",
- "gpui-kit",
- "ignore",
- "notify",
- "nucleo-matcher",
- "rusqlite",
- "serde",
- "shlex 1.3.0",
- "tempfile",
- "tokio",
- "tokio-rusqlite",
- "toml 0.9.12+spec-1.1.0",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "unicode-normalization",
- "zbus 6.6.0",
-]
 
 [[package]]
 name = "uds_windows"

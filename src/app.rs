@@ -172,7 +172,7 @@ async fn open_launcher_window(
 
     let options = cx.update(launcher_window_options);
     let task = cx.open_window(options, move |window, cx| {
-        window.set_window_title("Ubuntu Launcher");
+        window.set_window_title("Qlix");
         cx.new(|cx| {
             LauncherView::new(
                 window,
@@ -221,7 +221,7 @@ fn launcher_window_options(cx: &mut App) -> WindowOptions {
         is_resizable: false,
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
-        app_id: Some("io.github.ubuntu_launcher.Launcher".to_string()),
+        app_id: Some("com.qyuzh.qlix".to_string()),
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     }

@@ -1,8 +1,8 @@
 [package]
-name = "ubuntu-launcher"
+name = "qlix"
 version = "0.1.0"
 edition = "2024"
-description = "A keyboard-first application and file launcher for Ubuntu 26.04"
+description = "Qlix: a keyboard-first application and file launcher for Ubuntu 26.04"
 license = "MIT"
 
 [dependencies]

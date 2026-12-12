@@ -220,7 +220,7 @@ shortcut. The portal may show a permission dialog on first use. If the portal
 is unavailable, the user can bind:
 
 ```bash
-ubuntu-launcher --toggle
+qlix --toggle
 ```
 
 in the desktop environment's keyboard settings.

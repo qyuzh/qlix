@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=Ubuntu Launcher
+Name=Qlix
 Comment=Search and launch applications and files
-Exec=ubuntu-launcher --hidden
+Exec=qlix --hidden
 Icon=system-search
 Terminal=false
 Categories=Utility;
 StartupNotify=false
-StartupWMClass=io.github.ubuntu_launcher.Launcher
+StartupWMClass=com.qyuzh.qlix

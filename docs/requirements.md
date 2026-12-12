@@ -79,19 +79,19 @@ selected item.
 Configuration lives at:
 
 ```text
-$XDG_CONFIG_HOME/ubuntu-launcher/config.toml
+$XDG_CONFIG_HOME/qlix/config.toml
 ```
 
 The index cache lives at:
 
 ```text
-$XDG_CACHE_HOME/ubuntu-launcher/index.sqlite3
+$XDG_CACHE_HOME/qlix/index.sqlite3
 ```
 
 Logs live at:
 
 ```text
-$XDG_STATE_HOME/ubuntu-launcher/launcher.log
+$XDG_STATE_HOME/qlix/launcher.log
 ```
 
 Configuration must be readable without launching the UI. Invalid configuration

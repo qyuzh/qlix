@@ -22,7 +22,7 @@ pub struct AppPaths {
 impl AppPaths {
     /// Discovers the platform-specific application directories.
     pub fn discover() -> Result<Self> {
-        let project = ProjectDirs::from("io", "github", "ubuntu-launcher")
+        let project = ProjectDirs::from("com", "qyuzh", "qlix")
             .context("cannot determine XDG application directories")?;
         Ok(Self {
             config_dir: project.config_dir().to_path_buf(),

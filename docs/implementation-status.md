@@ -24,7 +24,7 @@
 
 - GlobalShortcuts may reject an uninstalled host application with
   `An app id is required`. Use `./scripts/install-dev.sh` and, if the portal
-  still rejects the host app, bind `ubuntu-launcher --toggle` in GNOME
+  still rejects the host app, bind `qlix --toggle` in GNOME
   keyboard settings.
 - Result selection does not yet persist frecency or recent-use ordering.
 - File search currently targets names and paths, not file contents.

@@ -1,11 +1,9 @@
-//! Binary entry point for `ubuntu-launcher`.
+//! Binary entry point for `qlix`.
 
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use tracing::{info, warn};
-use tracing_subscriber::EnvFilter;
-use ubuntu_launcher::{
+use qlix::{
     app,
     domain::event::{AppEvent, ControlEvent},
     services::{
@@ -17,6 +15,8 @@ use ubuntu_launcher::{
     },
     storage::db::IndexDatabase,
 };
+use tracing::{info, warn};
+use tracing_subscriber::EnvFilter;
 
 /// Command-line arguments.
 #[derive(Debug, Default)]
@@ -51,8 +51,8 @@ impl Args {
 /// Prints command-line help.
 fn print_help() {
     println!(
-        "ubuntu-launcher\n\n\
-         Usage: ubuntu-launcher [--hidden] [--toggle]\n\n\
+        "qlix\n\n\
+         Usage: qlix [--hidden] [--toggle]\n\n\
          Options:\n\
            --hidden   Start with the launcher hidden\n\
            --toggle   Toggle an existing launcher instance\n\
@@ -93,7 +93,7 @@ fn run() -> Result<()> {
     let config_store = ConfigStore::new()?;
     let config = config_store.load();
     let _log_guard = init_logging(config_store.paths.log_file())?;
-    info!(config = %config_store.config_path().display(), "starting ubuntu-launcher");
+    info!(config = %config_store.config_path().display(), "starting qlix");
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
