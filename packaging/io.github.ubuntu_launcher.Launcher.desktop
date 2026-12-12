@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Ubuntu Launcher
+Comment=Search and launch applications and files
+Exec=ubuntu-launcher --hidden
+Icon=system-search
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+StartupWMClass=io.github.ubuntu_launcher.Launcher

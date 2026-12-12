@@ -1,0 +1,296 @@
+# Design
+
+## 1. Architecture summary
+
+The project is a modular monolith:
+
+```text
+GPUI main thread
+  LauncherView
+    InputState
+    result list
+    keyboard actions
+        |
+        | AppEvent / SearchRequest
+        v
+Tokio runtime
+  AppRegistry
+  SearchService
+  FileIndex
+  Indexer
+  LauncherService
+  HotkeyService
+  SingleInstanceService
+```
+
+GPUI owns rendering and focus. Tokio owns blocking and I/O-heavy work. The two
+sides communicate through runtime-agnostic channels. The UI never calls a
+blocking filesystem or SQLite API directly.
+
+## 2. Module layout
+
+```text
+src/
+  main.rs
+  lib.rs
+  app.rs
+  domain/
+    config.rs
+    event.rs
+    model.rs
+    query.rs
+  platform/
+    linux/
+      desktop.rs
+      icons.rs
+      portal.rs
+  services/
+    app_registry.rs
+    file_index.rs
+    hotkey.rs
+    launcher.rs
+    search.rs
+    single_instance.rs
+  storage/
+    db.rs
+  ui/
+    actions.rs
+    launcher.rs
+```
+
+`domain` contains no GPUI, Tokio, SQLite, or process types. `storage` contains
+SQLite only. `platform/linux` contains XDG and desktop integration.
+
+## 3. Startup sequence
+
+1. Parse command-line arguments.
+2. Load `AppConfig` from TOML.
+3. Initialize tracing and the non-blocking log writer.
+4. Build the Tokio runtime.
+5. Open the SQLite index and run migrations.
+6. Discover desktop applications.
+7. Start the file indexer in the background.
+8. Start the global shortcut service.
+9. Start the single-instance D-Bus service.
+10. Open the GPUI window.
+11. If `--toggle` was passed, send a toggle request to the existing instance and
+    exit.
+
+## 4. UI model
+
+`LauncherView` owns:
+
+- `Entity<InputState>` for the search field.
+- `Vec<SearchItem>` for the current result set.
+- `selected: usize` for keyboard selection.
+- `IndexStatus` for background indexing feedback.
+- A query generation counter used to discard stale results.
+- Subscriptions for input events.
+
+Keyboard actions:
+
+| Key | Action |
+| --- | --- |
+| Up | previous result |
+| Down | next result |
+| Home | first result |
+| End | last result |
+| Enter | activate selected result |
+| Shift+Enter | reveal selected application desktop file |
+| Esc | hide launcher |
+| Ctrl+R | rebuild index |
+| Ctrl+Q | quit resident process |
+
+The window is a normal undecorated GPUI window centered on the active display.
+It must not rely on `wlr-layer-shell` because the primary target is GNOME.
+GPUI's process-wide `App::hide` is not implemented on Linux, so hiding the
+launcher closes its window. The application uses `QuitMode::Explicit`, which
+keeps the GPUI event loop alive with no window present; the next toggle opens a
+fresh launcher window.
+
+## 5. Search pipeline
+
+```text
+query change
+  -> normalize Unicode
+  -> debounce 40 ms
+  -> increment generation
+  -> search applications in memory
+  -> query SQLite FTS5 for file candidates
+  -> rank candidates
+  -> merge and deduplicate
+  -> drop stale generation
+  -> update UI
+```
+
+Normalization uses NFKC and lowercase conversion. Empty queries return recent
+applications.
+
+Application ranking:
+
+1. Exact name.
+2. Name prefix.
+3. Name substring.
+4. Keyword/comment match.
+5. Fuzzy match.
+
+File ranking:
+
+1. Exact basename.
+2. Basename prefix.
+3. Basename substring.
+4. Path substring.
+5. Fuzzy candidate score.
+
+Frecency is applied after match scoring. The use count is capped and decayed
+over time.
+
+## 6. SQLite schema
+
+```sql
+CREATE TABLE files (
+    id          INTEGER PRIMARY KEY,
+    path        TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    name_fold   TEXT NOT NULL,
+    path_fold   TEXT NOT NULL,
+    kind        INTEGER NOT NULL,
+    mtime_ns    INTEGER,
+    size        INTEGER,
+    root_id     INTEGER NOT NULL
+);
+
+CREATE VIRTUAL TABLE files_fts USING fts5(
+    name_fold,
+    path_fold,
+    content='files',
+    content_rowid='id',
+    tokenize='trigram case_sensitive 0'
+);
+
+CREATE TABLE frecency (
+    path         TEXT PRIMARY KEY,
+    use_count    INTEGER NOT NULL DEFAULT 0,
+    last_used_ns INTEGER NOT NULL
+);
+```
+
+SQLite runs with WAL, `synchronous=NORMAL`, and a busy timeout. Writes are
+batched. The database is a cache and may be deleted to force a rebuild.
+
+## 7. Indexing
+
+The walker uses `ignore::WalkBuilder` with:
+
+- `follow_links(false)` by default.
+- `same_file_system(true)`.
+- parallel traversal.
+- a configurable maximum depth.
+- exact path-component exclusions.
+
+The walker skips sockets, FIFOs, and device files. Permission errors are
+logged and skipped. Existing index rows are reused on startup unless
+`--rebuild-index` is passed.
+
+`notify` watches indexed roots. Events are debounced and written in batches.
+Watcher overflow recovery is a follow-up hardening item; the current watcher
+logs watch failures and leaves the initial index available.
+
+## 8. Application registry
+
+Desktop entries are loaded from XDG application directories. The registry
+deduplicates by desktop ID, with user directories taking precedence.
+
+Launching prefers:
+
+```text
+gio launch <desktop-file>
+```
+
+Fallback behavior parses `Exec` only when `gio` is unavailable. The fallback
+does not use a shell. `Terminal=true` uses `xdg-terminal-exec` or
+`$TERMINAL -e`.
+
+## 9. Linux integration
+
+### Global shortcut
+
+`ashpd::desktop::global_shortcuts` creates a session and binds a `toggle`
+shortcut. The portal may show a permission dialog on first use. If the portal
+is unavailable, the user can bind:
+
+```bash
+ubuntu-launcher --toggle
+```
+
+in the desktop environment's keyboard settings.
+
+### Single instance
+
+The resident process owns a D-Bus name. A second invocation calls `Toggle` on
+the existing service and exits. The D-Bus name is also the stable application
+identity used by the portal.
+
+### Window behavior
+
+The launcher uses a normal undecorated window. GNOME controls placement and
+focus. The implementation must tolerate compositor refusal to position a
+window and must remain usable with keyboard focus.
+
+## 10. Error handling
+
+- Configuration errors fall back to defaults and log a warning.
+- Desktop entry errors are skipped per file.
+- Index errors are surfaced as `IndexStatus::Error` but do not stop the UI.
+- Launch errors are shown as a notification.
+- Portal errors are logged and leave the CLI fallback available.
+- Database migration errors are fatal at startup because the index cannot be
+  trusted.
+
+## 11. Testing strategy
+
+Core unit tests:
+
+- Desktop entry filtering.
+- Exclusion matching.
+- Query normalization.
+- Ranking order.
+- FTS5 insert/search.
+- Stale generation rejection.
+
+Integration tests use temporary directories. GPUI UI tests are limited to
+keyboard behavior and result selection. Manual smoke tests cover GNOME
+Wayland, Chinese IME input, multi-monitor, HiDPI, and portal permission flow.
+
+## 12. Milestones
+
+### M0: technical spike
+
+- GPUI window.
+- Global shortcut portal.
+- Single-instance toggle.
+- `gio launch`.
+- Chinese IME smoke test.
+
+### M1: application launcher
+
+- Desktop discovery.
+- Application search.
+- Icons.
+- Recent applications.
+- Keyboard navigation.
+
+### M2: file index
+
+- SQLite FTS5.
+- Initial walker.
+- File search.
+- Incremental watcher.
+
+### M3: productization
+
+- Configuration.
+- Logging.
+- Autostart.
+- Packaging.
+- Performance tuning.
