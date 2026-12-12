@@ -2,6 +2,9 @@
 
 A keyboard-first application and file launcher for Ubuntu 26.04.
 
+![Qlix demo](docs/assets/qlix-demo.gif)
+
+
 ## Status
 
 Early implementation. The first milestone provides a GPUI Kit window, XDG
@@ -19,6 +22,12 @@ the Linux integration seams for global shortcuts and single-instance toggling.
 
 ```bash
 cargo run
+```
+
+Preview the fixed-size README demo window:
+
+```bash
+cargo run --example demo
 ```
 
 The application is intended to run as a resident launcher. Use `--toggle` to

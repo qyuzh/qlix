@@ -184,6 +184,7 @@ async fn open_launcher_window(
                     event_rx: ui_event_rx,
                     control_events,
                     generation_seed,
+                    opaque_background: false,
                 },
             )
         })

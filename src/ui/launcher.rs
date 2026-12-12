@@ -41,6 +41,8 @@ pub struct LauncherViewInit {
     pub control_events: flume::Sender<ControlEvent>,
     /// Generation seed used to reject events from previous windows.
     pub generation_seed: u64,
+    /// Whether to paint an opaque demo background.
+    pub opaque_background: bool,
 }
 
 /// Launcher panel width.
@@ -68,6 +70,8 @@ pub struct LauncherView {
     searching: bool,
     /// Current query generation used to discard stale results.
     generation: u64,
+    /// Whether to paint an opaque demo background.
+    opaque_background: bool,
     /// Combined search service.
     search: SearchService,
     /// Launch service.
@@ -98,6 +102,7 @@ impl LauncherView {
             event_rx,
             control_events,
             generation_seed,
+            opaque_background,
         } = init;
         let input = cx
             .new(|cx| InputState::new(window, cx).placeholder("Search applications and files..."));
@@ -154,6 +159,7 @@ impl LauncherView {
             expanded: false,
             searching: false,
             generation: generation_seed,
+            opaque_background,
             search,
             launcher,
             events,
@@ -393,6 +399,9 @@ impl Render for LauncherView {
             .size_full()
             .items_center()
             .pt(top)
+            .when(self.opaque_background, |this| {
+                this.bg(gpui_kit::rgb(0x20183a))
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, _| {
