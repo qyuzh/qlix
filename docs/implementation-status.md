@@ -6,7 +6,9 @@
 - XDG, Flatpak, and Snap desktop-entry discovery.
 - Freedesktop icon lookup.
 - Fuzzy application search using `nucleo-matcher`.
-- `gio launch` application launch with safe `Exec` fallback.
+- `gtk-launch` application launch with `gio launch` and safe `Exec` fallbacks.
+- Searchable logout, restart, and power-off actions through
+  `gnome-session-quit` with GNOME confirmation prompts enabled.
 - File index schema with SQLite FTS5 trigram search.
 - Parallel `ignore` walker with path-component exclusions.
 - Initial full index, persistent cache reuse, and `--rebuild-index`.
@@ -14,7 +16,7 @@
 - D-Bus single-instance toggle.
 - Linux-safe window hide/show through `QuitMode::Explicit` and an on-demand window controller; no keep-alive window appears in the window switcher.
 - Search input is focused immediately and again after the first frame.
-- Compact 68 px rounded search-only window that expands to a 520 px dark result panel only while the query is non-empty.
+- Compact 56 px rounded search-only window that expands to a 520 px dark result panel only while the query is non-empty.
 - Launcher window origin is positioned above the vertical center of the active display.
 - Escape is handled both as an action binding and as a bubbling key-down fallback.
 - GlobalShortcuts portal integration with `--toggle` fallback.

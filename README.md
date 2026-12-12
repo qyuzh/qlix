@@ -10,6 +10,7 @@ A keyboard-first application and file launcher for Ubuntu 26.04.
 Early implementation. The first milestone provides a GPUI Kit window, XDG
 desktop application discovery, fuzzy application search, launch support, and
 the Linux integration seams for global shortcuts and single-instance toggling.
+It also includes searchable logout, restart, and power-off actions.
 
 ## Documentation
 

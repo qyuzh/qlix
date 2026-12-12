@@ -36,8 +36,8 @@ selected item.
 - Respect `NoDisplay`, `Hidden`, `OnlyShowIn`, `NotShowIn`, and `TryExec`.
 - Prefer user entries over system entries with the same desktop ID.
 - Resolve application icons through the Freedesktop icon theme.
-- Launch applications through `gio launch` when available.
-- Fall back to a safe direct process launch when `gio` is unavailable.
+- Launch applications through `gtk-launch` when available.
+- Fall back to `gio launch`, then a safe direct process launch.
 - `Terminal=true` applications must use a terminal launcher when possible.
 
 ### 3.3 Application search
@@ -67,14 +67,27 @@ selected item.
 
 ### 3.5 Result behavior
 
-- Results are grouped into applications and files.
+- Results are grouped into applications, files, and system actions.
 - The result list is capped by configuration.
 - The selected result is visually distinct.
 - Empty queries show recent applications and a short hint.
 - Indexing status is visible without blocking application results.
 - Launch failures are shown as a non-fatal notification.
 
-### 3.6 Configuration
+### 3.6 System actions
+
+- Search `Log Out`, `Restart`, and `Power Off` together with applications and
+  files.
+- Accept English aliases such as `logout`, `shutdown`, and `reboot`, plus
+  Chinese aliases such as `注销`, `重启`, and `关机`.
+- Execute only the fixed session actions above; never interpret search text as
+  a shell command.
+- Use `gnome-session-quit` for logout, reboot, and power-off.
+- Leave GNOME's confirmation prompt enabled so a session action cannot be
+  triggered accidentally by a single keystroke.
+- System actions appear only for a non-empty query.
+
+### 3.7 Configuration
 
 Configuration lives at:
 
@@ -152,5 +165,7 @@ The first milestone is accepted when:
 4. `Esc` hides the launcher.
 5. The global shortcut path is implemented and the `--toggle` fallback works.
 6. A second instance does not create a second resident process.
-7. Core parsing, exclusion, ranking, and FTS tests pass.
-8. The project builds with `cargo fmt --check` and `cargo clippy`.
+7. Logout, restart, and power-off are searchable and invoke GNOME's confirmed
+   session action.
+8. Core parsing, exclusion, ranking, system-action matching, and FTS tests pass.
+9. The project builds with `cargo fmt --check` and `cargo clippy`.

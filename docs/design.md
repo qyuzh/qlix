@@ -204,12 +204,27 @@ deduplicates by desktop ID, with user directories taking precedence.
 Launching prefers:
 
 ```text
-gio launch <desktop-file>
+gtk-launch <desktop-id>
 ```
 
-Fallback behavior parses `Exec` only when `gio` is unavailable. The fallback
+Fallback behavior uses `gio launch <desktop-file>` and only then parses `Exec`.
+`gtk-launch` correctly activates GNOME applications marked
+`DBusActivatable=true`, which `gio launch` does not reliably do in this session. The fallback
 does not use a shell. `Terminal=true` uses `xdg-terminal-exec` or
 `$TERMINAL -e`.
+
+Built-in session actions are represented by a closed `SystemAction` enum:
+
+```text
+Log Out  -> gnome-session-quit --logout
+Restart  -> gnome-session-quit --reboot
+Power Off -> gnome-session-quit --power-off
+```
+
+They join application and file results only after the user enters a query.
+English and Chinese aliases are searchable. The launcher spawns the fixed
+argument list without a shell and deliberately omits `--no-prompt`, leaving
+GNOME's confirmation dialog in control of the destructive action.
 
 ## 9. Linux integration
 
@@ -269,7 +284,8 @@ Wayland, Chinese IME input, multi-monitor, HiDPI, and portal permission flow.
 - GPUI window.
 - Global shortcut portal.
 - Single-instance toggle.
-- `gio launch`.
+- `gtk-launch` with safe fallbacks.
+- Built-in logout, restart, and power-off actions.
 - Chinese IME smoke test.
 
 ### M1: application launcher

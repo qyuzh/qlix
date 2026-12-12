@@ -7,6 +7,8 @@ use std::path::PathBuf;
 pub enum ItemKind {
     /// A desktop application.
     Application,
+    /// A fixed Qlix system action.
+    SystemAction,
     /// A regular file.
     File,
     /// A directory.
@@ -18,8 +20,73 @@ impl ItemKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Application => "Application",
+            Self::SystemAction => "System",
             Self::File => "File",
             Self::Directory => "Folder",
+        }
+    }
+}
+
+/// A built-in desktop session action that Qlix can execute safely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemAction {
+    /// End the current GNOME session.
+    LogOut,
+    /// Reboot the computer through the GNOME session manager.
+    Restart,
+    /// Power off the computer through the GNOME session manager.
+    PowerOff,
+}
+
+impl SystemAction {
+    /// All built-in system actions in display order.
+    pub const ALL: [Self; 3] = [Self::LogOut, Self::Restart, Self::PowerOff];
+
+    /// Returns the stable identifier used by search results and deduplication.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::LogOut => "qlix:system-action:log-out",
+            Self::Restart => "qlix:system-action:restart",
+            Self::PowerOff => "qlix:system-action:power-off",
+        }
+    }
+
+    /// Returns the primary label shown in the result row.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::LogOut => "Log Out",
+            Self::Restart => "Restart",
+            Self::PowerOff => "Power Off",
+        }
+    }
+
+    /// Returns the supporting description shown in the result row.
+    pub const fn subtitle(self) -> &'static str {
+        match self {
+            Self::LogOut => "End the current desktop session",
+            Self::Restart => "Reboot the computer",
+            Self::PowerOff => "Shut down the computer",
+        }
+    }
+
+    /// Returns localized keywords and English aliases used for matching.
+    pub const fn keywords(self) -> &'static str {
+        match self {
+            Self::LogOut => "logout log out sign out 注销 登出 退出登录",
+            Self::Restart => "restart reboot 重启 重新启动",
+            Self::PowerOff => "shutdown shut down power off poweroff 关机 关闭电脑",
+        }
+    }
+
+    /// Returns the `gnome-session-quit` argument for this action.
+    ///
+    /// Prompting is intentionally left enabled so GNOME asks for confirmation
+    /// before ending the session, rebooting, or powering off.
+    pub const fn session_quit_argument(self) -> &'static str {
+        match self {
+            Self::LogOut => "--logout",
+            Self::Restart => "--reboot",
+            Self::PowerOff => "--power-off",
         }
     }
 }
@@ -39,6 +106,8 @@ pub struct SearchItem {
     pub icon: Option<PathBuf>,
     /// Path used when the item is activated.
     pub target: PathBuf,
+    /// Fixed system action associated with this result, when applicable.
+    pub system_action: Option<SystemAction>,
     /// Ranking score. Larger values sort first.
     pub score: i64,
 }
@@ -65,6 +134,21 @@ impl SearchItem {
             kind,
             icon,
             target: target.into(),
+            system_action: None,
+            score,
+        }
+    }
+
+    /// Creates a system-action result.
+    pub fn for_system_action(action: SystemAction, score: i64) -> Self {
+        Self {
+            id: action.id().to_string(),
+            title: action.title().to_string(),
+            subtitle: action.subtitle().to_string(),
+            kind: ItemKind::SystemAction,
+            icon: None,
+            target: PathBuf::from(action.id()),
+            system_action: Some(action),
             score,
         }
     }

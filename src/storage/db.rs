@@ -298,8 +298,7 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileRecord> {
 /// Converts an item kind into its database representation.
 fn kind_to_i64(kind: ItemKind) -> i64 {
     match kind {
-        ItemKind::Application => 0,
-        ItemKind::File => 0,
+        ItemKind::Application | ItemKind::SystemAction | ItemKind::File => 0,
         ItemKind::Directory => 1,
     }
 }

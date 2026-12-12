@@ -19,8 +19,11 @@ Rust 2024.
 - Global shortcuts use `org.freedesktop.portal.GlobalShortcuts` through
   `ashpd`; provide a CLI `--toggle` fallback for desktop environments that
   cannot register the portal shortcut.
-- Application launch should prefer `gio launch` and must never concatenate
-  untrusted input into a shell command.
+- Application launch should prefer `gtk-launch`, fall back to `gio launch`, and
+  must never concatenate untrusted input into a shell command.
+- Built-in session actions are fixed, allow-listed commands. They must use
+  `gnome-session-quit` with confirmation prompting enabled and must never
+  execute text entered in the search field as a command.
 
 ## Rust documentation policy
 
@@ -87,5 +90,6 @@ The initial implementation is the M0/M1 skeleton:
 4. Global shortcut portal integration.
 5. Single-instance toggle path.
 6. File index schema and initial indexing foundation.
+7. Built-in logout, restart, and power-off actions.
 
 File indexing should remain asynchronous and must not delay first paint.
