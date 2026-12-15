@@ -84,6 +84,7 @@ fn render_footer(
         .px_4()
         .gap_4()
         .items_center()
+        .bg(cx.theme().background)
         .rounded_bl(px(16.))
         .rounded_br(px(16.))
         .border_t_1()
@@ -161,7 +162,6 @@ impl Render for LauncherView {
                     .h(panel_height)
                     .rounded(px(16.))
                     .overflow_hidden()
-                    .bg(cx.theme().background)
                     .border_1()
                     .border_color(cx.theme().border)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -172,6 +172,7 @@ impl Render for LauncherView {
                                 .flex_1()
                                 .min_h_0()
                                 .p_2()
+                                .bg(cx.theme().background)
                                 .when(self.state.results.is_empty(), |this| {
                                     this.items_center().justify_center().child(
                                         div()
