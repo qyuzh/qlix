@@ -6,5 +6,6 @@
 
 pub mod config;
 pub mod event;
+pub mod identity;
 pub mod model;
 pub mod query;

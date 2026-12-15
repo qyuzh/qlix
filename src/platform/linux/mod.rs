@@ -1,5 +1,8 @@
 //! Linux desktop integration.
 //!
-//! XDG desktop-entry discovery lives in `services::app_registry`; this module
-//! is reserved for Linux-specific helpers that do not belong in the domain or
-//! UI layers.
+//! XDG desktop-entry discovery, Freedesktop icon lookup, and detached process
+//! spawning live here so application services remain platform-agnostic.
+
+pub mod desktop;
+pub mod icons;
+pub mod process;

@@ -9,9 +9,8 @@ use gpui_kit::{
 use qlix::{
     app,
     domain::{
-        config::AppConfig,
         event::AppEvent,
-        model::{IndexStatus, ItemKind},
+        model::{FileKind, IndexStatus},
     },
     services::{app_registry::AppRegistry, launcher::LauncherService, search::SearchService},
     storage::db::{FileRecord, IndexDatabase},
@@ -27,21 +26,21 @@ fn main() -> anyhow::Result<()> {
             .upsert_files(vec![
                 FileRecord::new(
                     PathBuf::from("/home/demo/projects/demo/config.toml"),
-                    ItemKind::File,
+                    FileKind::File,
                     None,
                     Some(128),
                     0,
                 ),
                 FileRecord::new(
                     PathBuf::from("/home/demo/notes/config.md"),
-                    ItemKind::File,
+                    FileKind::File,
                     None,
                     Some(256),
                     0,
                 ),
                 FileRecord::new(
                     PathBuf::from("/home/demo/projects/demo/main.rs"),
-                    ItemKind::File,
+                    FileKind::File,
                     None,
                     Some(512),
                     0,
@@ -51,8 +50,7 @@ fn main() -> anyhow::Result<()> {
         Ok::<_, anyhow::Error>(database)
     })?;
 
-    let config = AppConfig::default();
-    let registry = Arc::new(AppRegistry::discover(&config));
+    let registry = Arc::new(AppRegistry::discover());
     let search = SearchService::new(registry, database, 80);
     let launcher = LauncherService::new();
     let (ui_events, ui_event_rx) = flume::unbounded();

@@ -15,6 +15,7 @@ use crate::{
     domain::{
         config::AppConfig,
         event::{AppEvent, ControlEvent},
+        identity,
     },
     services::{app_registry::AppRegistry, launcher::LauncherService, search::SearchService},
     storage::db::IndexDatabase,
@@ -35,7 +36,7 @@ pub struct LauncherServices {
 
 /// Builds runtime services from configuration and an opened index.
 pub fn build_services(config: &AppConfig, database: IndexDatabase) -> LauncherServices {
-    let registry = Arc::new(AppRegistry::discover(config));
+    let registry = Arc::new(AppRegistry::discover());
     LauncherServices {
         search: SearchService::new(registry, database, config.max_results),
         launcher: LauncherService::new(),
@@ -54,10 +55,100 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
+/// Shared handles needed whenever a launcher window is opened.
+#[derive(Clone)]
+struct UiResources {
+    /// Search and launch services.
+    services: LauncherServices,
+    /// Sender for UI events.
+    ui_events: flume::Sender<AppEvent>,
+    /// Receiver for UI events.
+    ui_event_rx: flume::Receiver<AppEvent>,
+    /// Sender for window-controller events.
+    control_events: flume::Sender<ControlEvent>,
+}
+
+/// Owns the optional launcher window and its warm-exit timer.
+struct UiLifecycle {
+    /// Currently visible launcher window, if any.
+    window: Option<AnyWindowHandle>,
+    /// Seed used to make result generations unique across windows.
+    generation_seed: u64,
+    /// Pending warm-process exit task.
+    idle_exit: Option<Task<()>>,
+    /// Grace period before an empty UI process exits.
+    warm_timeout: Duration,
+}
+
+impl UiLifecycle {
+    /// Creates an empty lifecycle with no launcher window.
+    fn new(warm_timeout: Duration) -> Self {
+        Self {
+            window: None,
+            generation_seed: 0,
+            idle_exit: None,
+            warm_timeout,
+        }
+    }
+
+    /// Shows the launcher, opening a fresh window when needed.
+    async fn show(&mut self, cx: &mut AsyncApp, resources: &UiResources) {
+        self.idle_exit.take();
+        if let Some(handle) = self.window
+            && cx
+                .update_window(handle, |_, window, _| window.activate_window())
+                .is_err()
+        {
+            self.window = None;
+        }
+        if self.window.is_none() {
+            self.window = open_launcher_window(cx, resources, self.generation_seed).await;
+            self.generation_seed = self.generation_seed.wrapping_add(1_000_000);
+        }
+    }
+
+    /// Hides the launcher and schedules process exit.
+    ///
+    /// Returns `true` when the UI process should exit immediately.
+    fn hide(&mut self, cx: &mut AsyncApp) -> bool {
+        info!(
+            timeout_secs = self.warm_timeout.as_secs(),
+            "hiding launcher window"
+        );
+        remove_window(cx, &mut self.window);
+        if self.warm_timeout.is_zero() {
+            self.idle_exit.take();
+            true
+        } else {
+            self.idle_exit = Some(schedule_ui_exit(cx, self.warm_timeout));
+            false
+        }
+    }
+
+    /// Toggles visibility and reports whether the UI process should exit.
+    async fn toggle(&mut self, cx: &mut AsyncApp, resources: &UiResources) -> bool {
+        if self.window.is_some() {
+            self.hide(cx)
+        } else {
+            info!("showing launcher from warm UI process");
+            self.show(cx, resources).await;
+            false
+        }
+    }
+
+    /// Removes the window and exits the UI process immediately.
+    fn quit(&mut self, cx: &mut AsyncApp) {
+        self.idle_exit.take();
+        remove_window(cx, &mut self.window);
+        cx.update(|cx| cx.quit());
+    }
+}
+
 /// Starts the short-lived launcher UI controller.
 ///
-/// The process owns a single visible window. Any hide or quit request removes
-/// that window and exits the UI process, leaving the lightweight daemon alive.
+/// The process owns a single visible window. Hiding removes the window and
+/// starts the warm grace timer; after the timeout the UI process exits while
+/// the lightweight daemon remains alive.
 pub fn start_ui(
     cx: &mut App,
     services: LauncherServices,
@@ -68,86 +159,31 @@ pub fn start_ui(
     warm_timeout: Duration,
 ) {
     cx.spawn(async move |cx| {
-        let mut generation_seed = 0_u64;
-        let mut window = open_launcher_window(
-            cx,
-            services.clone(),
-            ui_events.clone(),
-            ui_event_rx.clone(),
-            control_events.clone(),
-            generation_seed,
-        )
-        .await;
-        generation_seed = generation_seed.wrapping_add(1_000_000);
-        let mut idle_exit = None;
+        let resources = UiResources {
+            services,
+            ui_events,
+            ui_event_rx,
+            control_events,
+        };
+        let mut lifecycle = UiLifecycle::new(warm_timeout);
+        lifecycle.show(cx, &resources).await;
 
         while let Ok(event) = control_rx.recv_async().await {
-            match event {
-                ControlEvent::Toggle => {
-                    if window.is_some() {
-                        info!(
-                            timeout_secs = warm_timeout.as_secs(),
-                            "hiding launcher window"
-                        );
-                        remove_window(cx, &mut window);
-                        idle_exit = Some(schedule_ui_exit(cx, warm_timeout));
-                    } else {
-                        info!("showing launcher from warm UI process");
-                        idle_exit.take();
-                        window = open_launcher_window(
-                            cx,
-                            services.clone(),
-                            ui_events.clone(),
-                            ui_event_rx.clone(),
-                            control_events.clone(),
-                            generation_seed,
-                        )
-                        .await;
-                        generation_seed = generation_seed.wrapping_add(1_000_000);
-                    }
-                }
+            let should_quit = match event {
+                ControlEvent::Toggle => lifecycle.toggle(cx, &resources).await,
                 ControlEvent::Show => {
-                    idle_exit.take();
-                    if let Some(handle) = window
-                        && cx
-                            .update_window(handle, |_, window, _| window.activate_window())
-                            .is_err()
-                    {
-                        window = None;
-                    }
-                    if window.is_none() {
-                        window = open_launcher_window(
-                            cx,
-                            services.clone(),
-                            ui_events.clone(),
-                            ui_event_rx.clone(),
-                            control_events.clone(),
-                            generation_seed,
-                        )
-                        .await;
-                        generation_seed = generation_seed.wrapping_add(1_000_000);
-                    }
+                    lifecycle.show(cx, &resources).await;
+                    false
                 }
-                ControlEvent::Hide => {
-                    info!(
-                        timeout_secs = warm_timeout.as_secs(),
-                        "hiding launcher window"
-                    );
-                    remove_window(cx, &mut window);
-                    if warm_timeout.is_zero() {
-                        idle_exit.take();
-                        cx.update(|cx| cx.quit());
-                        break;
-                    }
-                    idle_exit = Some(schedule_ui_exit(cx, warm_timeout));
-                }
+                ControlEvent::Hide => lifecycle.hide(cx),
                 ControlEvent::Quit => {
                     info!("quitting launcher UI process");
-                    idle_exit.take();
-                    remove_window(cx, &mut window);
-                    cx.update(|cx| cx.quit());
-                    break;
+                    lifecycle.quit(cx);
+                    true
                 }
+            };
+            if should_quit {
+                break;
             }
         }
     })
@@ -173,16 +209,14 @@ fn schedule_ui_exit(cx: &mut AsyncApp, timeout: Duration) -> Task<()> {
 /// Opens a fresh launcher window and returns its handle.
 async fn open_launcher_window(
     cx: &mut AsyncApp,
-    services: LauncherServices,
-    ui_events: flume::Sender<AppEvent>,
-    ui_event_rx: flume::Receiver<AppEvent>,
-    control_events: flume::Sender<ControlEvent>,
+    resources: &UiResources,
     generation_seed: u64,
 ) -> Option<AnyWindowHandle> {
-    while ui_event_rx.try_recv().is_ok() {}
+    while resources.ui_event_rx.try_recv().is_ok() {}
 
     let started_at = Instant::now();
     let options = cx.update(launcher_window_options);
+    let resources = resources.clone();
     let task = cx.open_window(options, move |window, cx| {
         window.set_window_title("Qlix");
         cx.new(|cx| {
@@ -190,11 +224,11 @@ async fn open_launcher_window(
                 window,
                 cx,
                 LauncherViewInit {
-                    search: services.search,
-                    launcher: services.launcher,
-                    events: ui_events,
-                    event_rx: ui_event_rx,
-                    control_events,
+                    search: resources.services.search,
+                    launcher: resources.services.launcher,
+                    events: resources.ui_events,
+                    event_rx: resources.ui_event_rx,
+                    control_events: resources.control_events,
                     generation_seed,
                     opaque_background: false,
                 },
@@ -240,7 +274,7 @@ fn launcher_window_options(cx: &mut App) -> WindowOptions {
         is_resizable: false,
         is_minimizable: false,
         window_background: WindowBackgroundAppearance::Transparent,
-        app_id: Some("com.qyuzh.qlix".to_string()),
+        app_id: Some(identity::APP_ID.to_string()),
         window_decorations: Some(WindowDecorations::Client),
         ..Default::default()
     }

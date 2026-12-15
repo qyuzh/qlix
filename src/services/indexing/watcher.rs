@@ -3,16 +3,16 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
-use ignore::WalkBuilder;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use tracing::{debug, warn};
 
 use crate::{
-    domain::{config::IndexConfig, model::ItemKind, query::path_has_excluded_component},
-    storage::db::{FileRecord, IndexDatabase},
+    domain::config::IndexConfig,
+    services::indexing::walker::{build_walker, record_from_path},
+    storage::db::IndexDatabase,
 };
 
 /// Upper bound on inotify directory watches created by one daemon.
@@ -22,6 +22,10 @@ use crate::{
 /// resident daemon bounded while preserving incremental updates for the first
 /// directory tree discovered in walk order.
 const MAX_WATCHED_DIRECTORIES: usize = 16_384;
+/// Delay before applying a changed path to SQLite.
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(150);
+/// Poll interval for debounced filesystem events.
+const WATCH_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Watches indexed roots and applies incremental database updates.
 #[derive(Debug, Clone)]
@@ -56,7 +60,7 @@ impl FileWatcher {
 
         let mut pending: HashMap<PathBuf, Instant> = HashMap::new();
         loop {
-            match tokio::time::timeout(Duration::from_millis(250), receiver.recv_async()).await {
+            match tokio::time::timeout(WATCH_POLL_INTERVAL, receiver.recv_async()).await {
                 Ok(Ok(Ok(event))) => {
                     for path in event.paths {
                         if path.is_dir() {
@@ -103,22 +107,7 @@ impl FileWatcher {
             return Ok(());
         }
 
-        let excludes = self.config.exclude.clone();
-        let root_for_filter = root.to_path_buf();
-        let mut builder = WalkBuilder::new(root);
-        builder
-            .hidden(false)
-            .follow_links(self.config.follow_symlinks)
-            .same_file_system(true)
-            .max_depth(Some(self.config.max_depth))
-            .git_ignore(self.config.respect_gitignore)
-            .git_global(self.config.respect_gitignore)
-            .git_exclude(self.config.respect_gitignore)
-            .filter_entry(move |entry| {
-                entry.path() == root_for_filter
-                    || !path_has_excluded_component(entry.path(), &excludes)
-            });
-
+        let builder = build_walker(&self.config, root);
         for entry in builder.build() {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -158,9 +147,7 @@ impl FileWatcher {
         let now = Instant::now();
         let paths: Vec<_> = pending
             .iter()
-            .filter(|(_, changed_at)| {
-                now.duration_since(**changed_at) >= Duration::from_millis(150)
-            })
+            .filter(|(_, changed_at)| now.duration_since(**changed_at) >= WATCH_DEBOUNCE)
             .map(|(path, _)| path.clone())
             .collect();
 
@@ -169,7 +156,7 @@ impl FileWatcher {
 
         for path in paths {
             pending.remove(&path);
-            if path_has_excluded_component(&path, &self.config.exclude) {
+            if crate::domain::query::path_has_excluded_component(&path, &self.config.exclude) {
                 continue;
             }
 
@@ -209,37 +196,4 @@ impl FileWatcher {
             .position(|root| path.starts_with(root))
             .map(|index| index as i64)
     }
-}
-
-/// Converts a filesystem path into a database record.
-fn record_from_path(path: &Path, root_id: i64) -> Option<FileRecord> {
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    if metadata.file_type().is_symlink() {
-        return None;
-    }
-
-    let kind = if metadata.is_dir() {
-        ItemKind::Directory
-    } else if metadata.is_file() {
-        ItemKind::File
-    } else {
-        return None;
-    };
-    let mtime_ns = metadata
-        .modified()
-        .ok()
-        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-        .and_then(|duration| i64::try_from(duration.as_nanos()).ok());
-    let size = metadata
-        .is_file()
-        .then(|| i64::try_from(metadata.len()).ok())
-        .flatten();
-
-    Some(FileRecord::new(
-        path.to_path_buf(),
-        kind,
-        mtime_ns,
-        size,
-        root_id,
-    ))
 }

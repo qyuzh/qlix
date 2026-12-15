@@ -1,6 +1,8 @@
-//! Combined application and file search.
+//! Combined application, system-action, and file search.
 
 use std::{collections::HashSet, sync::Arc};
+
+use nucleo_matcher::Matcher;
 
 use crate::{
     domain::{
@@ -32,12 +34,12 @@ impl SearchService {
         }
     }
 
-    /// Searches applications and files and merges the ranked results.
+    /// Searches applications, system actions, and files and merges the ranked results.
     pub async fn search(&self, query: &str) -> anyhow::Result<Vec<SearchItem>> {
-        let mut results = self.registry.search(query, self.max_results);
+        let mut matcher = new_matcher();
+        let mut results = self.search_applications(query, &mut matcher);
 
         if !query.trim().is_empty() {
-            let mut matcher = new_matcher();
             for action in SystemAction::ALL {
                 let score = score_text(query, action.title(), &mut matcher)
                     .or_else(|| score_text(query, action.keywords(), &mut matcher));
@@ -58,21 +60,20 @@ impl SearchService {
                     .unwrap_or_default();
                 let id = record.path.to_string_lossy().into_owned();
                 let subtitle = display_path(&record.path);
-                results.push(SearchItem::new(
+                results.push(SearchItem::file(
                     id,
                     record.name,
                     subtitle,
-                    record.kind,
-                    None,
                     record.path,
+                    record.kind,
                     score,
                 ));
             }
         }
 
         results.sort_by(|left, right| {
-            let left_bonus = search_priority(left.kind);
-            let right_bonus = search_priority(right.kind);
+            let left_bonus = search_priority(left.kind());
+            let right_bonus = search_priority(right.kind());
             (right.score + right_bonus)
                 .cmp(&(left.score + left_bonus))
                 .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
@@ -82,6 +83,55 @@ impl SearchService {
         results.retain(|item| seen.insert(item.target.clone()));
         results.truncate(self.max_results);
         Ok(results)
+    }
+
+    /// Searches the in-memory application registry with the legacy app ranking.
+    fn search_applications(&self, query: &str, matcher: &mut Matcher) -> Vec<SearchItem> {
+        if query.trim().is_empty() {
+            return self
+                .registry
+                .entries()
+                .iter()
+                .take(self.max_results)
+                .map(|app| {
+                    SearchItem::application(
+                        &app.id,
+                        &app.name,
+                        &app.comment,
+                        app.icon.clone(),
+                        &app.desktop_path,
+                        0,
+                    )
+                })
+                .collect();
+        }
+
+        let mut results: Vec<_> = self
+            .registry
+            .entries()
+            .iter()
+            .filter_map(|app| {
+                let score = score_text(query, &app.name, matcher)
+                    .or_else(|| score_text(query, &app.searchable_text(), matcher))?;
+                Some(SearchItem::application(
+                    &app.id,
+                    &app.name,
+                    &app.comment,
+                    app.icon.clone(),
+                    &app.desktop_path,
+                    score,
+                ))
+            })
+            .collect();
+
+        results.sort_by(|left, right| {
+            right
+                .score
+                .cmp(&left.score)
+                .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
+        });
+        results.truncate(self.max_results);
+        results
     }
 }
 
@@ -98,6 +148,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::domain::model::SearchTarget;
     use crate::services::app_registry::AppRegistry;
     use crate::storage::db::IndexDatabase;
 
@@ -109,12 +160,22 @@ mod tests {
         let service = SearchService::new(Arc::new(AppRegistry::default()), database, 20);
 
         let power_off = service.search("shutdown").await.unwrap();
-        assert_eq!(power_off[0].system_action, Some(SystemAction::PowerOff));
+        assert_eq!(
+            power_off[0].target,
+            SearchTarget::System(SystemAction::PowerOff)
+        );
 
         let restart = service.search("重启").await.unwrap();
-        assert_eq!(restart[0].system_action, Some(SystemAction::Restart));
+        assert_eq!(
+            restart[0].target,
+            SearchTarget::System(SystemAction::Restart)
+        );
 
         let empty = service.search("").await.unwrap();
-        assert!(empty.iter().all(|item| item.kind != ItemKind::SystemAction));
+        assert!(
+            empty
+                .iter()
+                .all(|item| item.kind() != ItemKind::SystemAction)
+        );
     }
 }

@@ -7,7 +7,10 @@ use std::{
 
 use tokio_rusqlite::{Connection, params};
 
-use crate::domain::{model::ItemKind, query::normalize};
+use crate::{
+    domain::{model::FileKind, query::normalize},
+    storage::migrations,
+};
 
 /// A file or directory stored in the index.
 #[derive(Debug, Clone)]
@@ -21,7 +24,7 @@ pub struct FileRecord {
     /// Normalized full path used for search.
     pub path_fold: String,
     /// Record kind.
-    pub kind: ItemKind,
+    pub kind: FileKind,
     /// Modification time in nanoseconds since the Unix epoch.
     pub mtime_ns: Option<i64>,
     /// File size in bytes.
@@ -34,7 +37,7 @@ impl FileRecord {
     /// Creates a normalized file record.
     pub fn new(
         path: PathBuf,
-        kind: ItemKind,
+        kind: FileKind,
         mtime_ns: Option<i64>,
         size: Option<i64>,
         root_id: i64,
@@ -91,60 +94,11 @@ impl IndexDatabase {
         Ok(database)
     }
 
-    /// Creates tables, FTS5 tables, and synchronization triggers.
+    /// Applies the current SQLite schema and migrations.
     pub async fn initialize(&self) -> anyhow::Result<()> {
         self.connection
             .call(|connection| {
-                connection.execute_batch(
-                    r#"
-                    PRAGMA journal_mode = WAL;
-                    PRAGMA synchronous = NORMAL;
-                    PRAGMA busy_timeout = 5000;
-
-                    CREATE TABLE IF NOT EXISTS files (
-                        id          INTEGER PRIMARY KEY,
-                        path        TEXT NOT NULL UNIQUE,
-                        name        TEXT NOT NULL,
-                        name_fold   TEXT NOT NULL,
-                        path_fold   TEXT NOT NULL,
-                        kind        INTEGER NOT NULL,
-                        mtime_ns    INTEGER,
-                        size        INTEGER,
-                        root_id     INTEGER NOT NULL
-                    );
-
-                    CREATE VIRTUAL TABLE IF NOT EXISTS files_fts USING fts5(
-                        name_fold,
-                        path_fold,
-                        content='files',
-                        content_rowid='id',
-                        tokenize='trigram case_sensitive 0'
-                    );
-
-                    CREATE TRIGGER IF NOT EXISTS files_ai AFTER INSERT ON files BEGIN
-                        INSERT INTO files_fts(rowid, name_fold, path_fold)
-                        VALUES (new.id, new.name_fold, new.path_fold);
-                    END;
-
-                    CREATE TRIGGER IF NOT EXISTS files_ad AFTER DELETE ON files BEGIN
-                        INSERT INTO files_fts(files_fts, rowid, name_fold, path_fold)
-                        VALUES ('delete', old.id, old.name_fold, old.path_fold);
-                    END;
-
-                    CREATE TRIGGER IF NOT EXISTS files_au AFTER UPDATE ON files BEGIN
-                        INSERT INTO files_fts(files_fts, rowid, name_fold, path_fold)
-                        VALUES ('delete', old.id, old.name_fold, old.path_fold);
-                        INSERT INTO files_fts(rowid, name_fold, path_fold)
-                        VALUES (new.id, new.name_fold, new.path_fold);
-                    END;
-
-                    CREATE TABLE IF NOT EXISTS frecency (
-                        path         TEXT PRIMARY KEY,
-                        use_count    INTEGER NOT NULL DEFAULT 0,
-                        last_used_ns INTEGER NOT NULL
-                    );
-                    "#,
-                )?;
+                migrations::apply(connection)?;
                 Ok::<(), rusqlite::Error>(())
             })
             .await?;
@@ -295,20 +249,20 @@ fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<FileRecord> {
     })
 }
 
-/// Converts an item kind into its database representation.
-fn kind_to_i64(kind: ItemKind) -> i64 {
+/// Converts a file kind into its database representation.
+fn kind_to_i64(kind: FileKind) -> i64 {
     match kind {
-        ItemKind::Application | ItemKind::SystemAction | ItemKind::File => 0,
-        ItemKind::Directory => 1,
+        FileKind::File => 0,
+        FileKind::Directory => 1,
     }
 }
 
-/// Converts a database kind into an item kind.
-fn i64_to_kind(kind: i64) -> ItemKind {
+/// Converts a database kind into a file kind.
+fn i64_to_kind(kind: i64) -> FileKind {
     if kind == 1 {
-        ItemKind::Directory
+        FileKind::Directory
     } else {
-        ItemKind::File
+        FileKind::File
     }
 }
 
@@ -323,7 +277,7 @@ mod tests {
         database
             .upsert_files(vec![FileRecord::new(
                 PathBuf::from("/home/me/project/src/main.rs"),
-                ItemKind::File,
+                FileKind::File,
                 None,
                 Some(42),
                 0,
@@ -341,7 +295,7 @@ mod tests {
     async fn updates_are_visible_to_fts() {
         let database = IndexDatabase::open_in_memory().await.unwrap();
         let path = PathBuf::from("/home/me/file.txt");
-        let mut record = FileRecord::new(path.clone(), ItemKind::File, None, None, 0);
+        let mut record = FileRecord::new(path.clone(), FileKind::File, None, None, 0);
         database.upsert_files(vec![record.clone()]).await.unwrap();
 
         record.name = "new-name.txt".to_string();

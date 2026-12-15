@@ -2,15 +2,18 @@
 
 use std::{
     env,
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
 };
 
+use crate::{
+    domain::model::{SearchItem, SearchTarget, SystemAction},
+    platform::linux::{
+        desktop::{AppEntry, parse_desktop_entry},
+        process::{command_path, spawn_detached},
+    },
+};
 use anyhow::{Context, Result, bail};
-use tracing::{debug, warn};
-
-use crate::domain::model::{ItemKind, SearchItem, SystemAction};
 
 /// Launches desktop applications and opens files.
 #[derive(Debug, Clone)]
@@ -44,25 +47,24 @@ impl LauncherService {
 
     /// Launches a search result.
     pub fn launch_item(&self, item: &SearchItem) -> Result<()> {
-        match item.kind {
-            ItemKind::Application => self.launch_desktop_path(&item.target),
-            ItemKind::SystemAction => {
-                let action = item
-                    .system_action
-                    .context("system action result is missing its action")?;
-                self.launch_system_action(action)
-            }
-            ItemKind::File | ItemKind::Directory => self.open_path(&item.target),
+        match &item.target {
+            SearchTarget::Desktop(path) => self.launch_desktop_path(path),
+            SearchTarget::System(action) => self.launch_system_action(*action),
+            SearchTarget::File(path) | SearchTarget::Directory(path) => self.open_path(path),
         }
     }
 
     /// Reveals a search result in the file manager.
     pub fn reveal_item(&self, item: &SearchItem) -> Result<()> {
-        match item.kind {
-            ItemKind::Application | ItemKind::File | ItemKind::Directory => {
-                self.open_path(item.target.parent().unwrap_or(Path::new("/")))
+        match &item.target {
+            SearchTarget::Desktop(path)
+            | SearchTarget::File(path)
+            | SearchTarget::Directory(path) => {
+                self.open_path(path.parent().unwrap_or(Path::new("/")))
             }
-            ItemKind::SystemAction => bail!("system actions cannot be revealed in a file manager"),
+            SearchTarget::System(_) => {
+                bail!("system actions cannot be revealed in a file manager")
+            }
         }
     }
 
@@ -101,7 +103,7 @@ impl LauncherService {
 
         let contents = std::fs::read_to_string(desktop_path)
             .with_context(|| format!("cannot read {}", desktop_path.display()))?;
-        let app = crate::services::app_registry::parse_desktop_entry(desktop_path, &contents)
+        let app = parse_desktop_entry(desktop_path, &contents)
             .with_context(|| format!("cannot parse {}", desktop_path.display()))?;
         self.launch_exec(&app)
     }
@@ -179,10 +181,7 @@ impl Default for LauncherService {
 
 /// Expands the subset of desktop-entry field codes needed by the fallback
 /// launcher.
-fn expand_field_codes(
-    args: Vec<String>,
-    app: &crate::services::app_registry::AppEntry,
-) -> Vec<String> {
+fn expand_field_codes(args: Vec<String>, app: &AppEntry) -> Vec<String> {
     let mut expanded = Vec::new();
     for arg in args {
         let arg = arg
@@ -198,28 +197,6 @@ fn expand_field_codes(
         }
     }
     expanded
-}
-
-/// Spawns a child process in its own process group and reaps it asynchronously.
-fn spawn_detached(mut command: Command) -> Result<()> {
-    command.process_group(0);
-    let mut child = command.spawn()?;
-    std::thread::spawn(move || {
-        if let Err(error) = child.wait() {
-            warn!(%error, "failed to reap launched process");
-        }
-    });
-    debug!("spawned detached process");
-    Ok(())
-}
-
-/// Resolves a command in `PATH`.
-fn command_path(command: &str) -> Option<PathBuf> {
-    env::var_os("PATH").and_then(|paths| {
-        env::split_paths(&paths)
-            .map(|directory| directory.join(command))
-            .find(|candidate| candidate.is_file())
-    })
 }
 
 #[cfg(test)]

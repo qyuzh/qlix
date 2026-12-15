@@ -5,6 +5,7 @@ use futures_util::StreamExt;
 use tracing::{info, warn};
 
 use crate::domain::event::ControlEvent;
+use crate::domain::identity;
 
 /// Registers and listens for the launcher's global shortcut.
 #[derive(Debug, Clone)]
@@ -30,7 +31,7 @@ impl HotkeyService {
     /// failure is logged and leaves the `--toggle` CLI fallback available.
     pub async fn run(self) -> anyhow::Result<()> {
         let connection = ashpd::zbus::Connection::session().await?;
-        let app_id = "com.qyuzh.qlix".try_into()?;
+        let app_id = identity::APP_ID.try_into()?;
         if let Err(error) =
             ashpd::register_host_app_with_connection(connection.clone(), app_id).await
         {

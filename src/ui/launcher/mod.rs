@@ -1,5 +1,7 @@
 //! Main launcher view.
 
+mod state;
+
 use std::{rc::Rc, time::Duration};
 
 use tracing::debug;
@@ -21,11 +23,12 @@ use gpui_kit::{
 use crate::{
     domain::{
         event::{AppEvent, ControlEvent},
-        model::{IndexStatus, SearchItem},
+        model::IndexStatus,
     },
     services::{launcher::LauncherService, search::SearchService},
     ui::actions::*,
 };
+use state::LauncherState;
 
 /// Dependencies and initial state for a launcher window.
 pub struct LauncherViewInit {
@@ -58,20 +61,12 @@ pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(40);
 pub struct LauncherView {
     /// Search input state.
     input: Entity<InputState>,
-    /// Current result set.
-    results: Vec<SearchItem>,
-    /// Selected result index.
-    selected: usize,
+    /// Pure search and selection state.
+    state: LauncherState,
     /// Current index status.
     status: IndexStatus,
     /// Last non-fatal error.
     error: Option<String>,
-    /// Whether the result dropdown is expanded.
-    expanded: bool,
-    /// Whether a search is currently in flight.
-    searching: bool,
-    /// Current query generation used to discard stale results.
-    generation: u64,
     /// Whether to paint an opaque demo background.
     opaque_background: bool,
     /// Combined search service.
@@ -154,13 +149,9 @@ impl LauncherView {
 
         Self {
             input,
-            results: Vec::new(),
-            selected: 0,
+            state: LauncherState::new(generation_seed),
             status: IndexStatus::Idle,
             error: None,
-            expanded: false,
-            searching: false,
-            generation: generation_seed,
             opaque_background,
             search,
             launcher,
@@ -180,11 +171,18 @@ impl LauncherView {
                 generation,
                 results,
             } => {
-                if generation == self.generation {
-                    self.searching = false;
-                    self.results = results;
-                    self.selected = 0;
+                if self.state.apply_search(generation, results) {
                     self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
+                    cx.notify();
+                }
+            }
+            AppEvent::SearchFailed {
+                generation,
+                message,
+            } => {
+                if generation == self.state.generation {
+                    self.state.searching = false;
+                    self.error = Some(message);
                     cx.notify();
                 }
             }
@@ -201,11 +199,8 @@ impl LauncherView {
 
     /// Starts a debounced search for a new query.
     fn query_changed(&mut self, query: String, cx: &mut Context<Self>) {
-        self.generation = self.generation.wrapping_add(1);
-        self.expanded = !query.trim().is_empty();
-        self.searching = self.expanded;
+        let generation = self.state.begin_query(&query);
         self._search_task.take();
-        let generation = self.generation;
         let search = self.search.clone();
         let events = self.events.clone();
         let executor = cx.background_executor().clone();
@@ -221,7 +216,10 @@ impl LauncherView {
                     });
                 }
                 Err(error) => {
-                    let _ = events.send(AppEvent::LaunchFailed(error.to_string()));
+                    let _ = events.send(AppEvent::SearchFailed {
+                        generation,
+                        message: error.to_string(),
+                    });
                 }
             }
         }));
@@ -230,7 +228,7 @@ impl LauncherView {
 
     /// Activates the selected result.
     fn activate_selected(&mut self, reveal: bool, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = self.results.get(self.selected).cloned() else {
+        let Some(item) = self.state.results.get(self.state.selected).cloned() else {
             return;
         };
 
@@ -253,51 +251,50 @@ impl LauncherView {
 
     /// Selects the next result.
     fn select_next(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.results.is_empty() {
+        if !self.state.select_next() {
             return;
         }
-        self.selected = (self.selected + 1).min(self.results.len() - 1);
         self.scroll_handle
-            .scroll_to_item(self.selected, ScrollStrategy::Center);
+            .scroll_to_item(self.state.selected, ScrollStrategy::Center);
         cx.notify();
     }
 
     /// Selects the previous result.
     fn select_prev(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = self.selected.saturating_sub(1);
+        self.state.select_prev();
         self.scroll_handle
-            .scroll_to_item(self.selected, ScrollStrategy::Center);
+            .scroll_to_item(self.state.selected, ScrollStrategy::Center);
         cx.notify();
     }
 
     /// Selects the first result.
     fn select_first(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = 0;
+        self.state.select_first();
         self.scroll_handle.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
     }
 
     /// Selects the last result.
     fn select_last(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = self.results.len().saturating_sub(1);
+        self.state.select_last();
         self.scroll_handle
-            .scroll_to_item(self.selected, ScrollStrategy::Bottom);
+            .scroll_to_item(self.state.selected, ScrollStrategy::Bottom);
         cx.notify();
     }
 
     /// Renders one result row.
     fn render_row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
-        let Some(item) = self.results.get(index) else {
+        let Some(item) = self.state.results.get(index) else {
             return div().into_any_element();
         };
-        let selected = index == self.selected;
+        let selected = index == self.state.selected;
         let initial = item
             .title
             .chars()
             .next()
             .map(|character| character.to_uppercase().to_string())
             .unwrap_or_else(|| "?".to_string());
-        let kind_label = item.kind.label();
+        let kind_label = item.kind().label();
 
         h_flex()
             .id(("result-row", index))
@@ -309,7 +306,7 @@ impl LauncherView {
             .rounded(px(8.))
             .when(selected, |this| this.bg(cx.theme().accent))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.selected = index;
+                this.state.selected = index;
                 this.activate_selected(false, window, cx);
             }))
             .child(
@@ -378,7 +375,7 @@ impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.status.summary();
         let error = self.error.clone();
-        let expanded = self.expanded;
+        let expanded = self.state.expanded;
         let viewport = window.viewport_size();
         let top = viewport.height * 0.18;
         let panel_width = px(LAUNCHER_PANEL_WIDTH)
@@ -393,7 +390,7 @@ impl Render for LauncherView {
             .min(viewport.height - top - px(24.))
             .max(px(56.));
         let search_height = if expanded { px(56.) } else { panel_height };
-        let row_sizes = Rc::new(vec![size(panel_width, px(58.)); self.results.len()]);
+        let row_sizes = Rc::new(vec![size(panel_width, px(58.)); self.state.results.len()]);
 
         v_flex()
             .key_context("Launcher")
@@ -478,19 +475,19 @@ impl Render for LauncherView {
                                 .flex_1()
                                 .min_h_0()
                                 .p_2()
-                                .when(self.results.is_empty(), |this| {
+                                .when(self.state.results.is_empty(), |this| {
                                     this.items_center().justify_center().child(
                                         div()
                                             .text_sm()
                                             .text_color(cx.theme().muted_foreground)
-                                            .child(if self.searching {
+                                            .child(if self.state.searching {
                                                 "Searching..."
                                             } else {
                                                 "No results"
                                             }),
                                     )
                                 })
-                                .when(!self.results.is_empty(), |this| {
+                                .when(!self.state.results.is_empty(), |this| {
                                     this.child(
                                         v_virtual_list(
                                             cx.entity(),

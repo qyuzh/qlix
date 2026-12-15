@@ -19,6 +19,8 @@
 - Lightweight resident daemon that does not initialize GPUI or GPU resources.
 - Short-lived GPUI UI process with a configurable 30-second warm grace period,
   so quick reopen operations skip GPU initialization.
+- Runtime process orchestration, platform/linux integration, indexing, storage
+  migrations, and launcher UI state are separated into focused modules.
 - Separate daemon/UI D-Bus names for single-instance toggling and duplicate-UI
   prevention.
 - Search input is focused immediately and again after the first frame.

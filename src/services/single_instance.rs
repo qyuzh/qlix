@@ -7,20 +7,32 @@ use zbus::{
     fdo::{RequestNameFlags, RequestNameReply},
 };
 
-use crate::domain::event::ControlEvent;
+use crate::domain::{event::ControlEvent, identity};
 
-/// Stable D-Bus service name used by the resident daemon.
-const SERVICE_NAME: &str = "com.qyuzh.qlix.Launcher";
-/// D-Bus object path exposing the resident launcher interface.
-const OBJECT_PATH: &str = "/com/qyuzh/qlix/Launcher";
-/// D-Bus interface exposed by the resident daemon.
-const INTERFACE_NAME: &str = "com.qyuzh.qlix.Launcher";
-/// D-Bus service name used while a launcher window is visible.
-const UI_SERVICE_NAME: &str = "com.qyuzh.qlix.UI";
-/// D-Bus object path exposing the on-demand UI interface.
-const UI_OBJECT_PATH: &str = "/com/qyuzh/qlix/UI";
-/// D-Bus interface exposed by the on-demand UI process.
-const UI_INTERFACE_NAME: &str = "com.qyuzh.qlix.UI";
+/// A named D-Bus service endpoint used by Qlix processes.
+#[derive(Debug, Clone, Copy)]
+struct Endpoint {
+    /// Well-known bus name.
+    service: &'static str,
+    /// Object path exposing the interface.
+    path: &'static str,
+    /// Interface name used by method calls.
+    interface: &'static str,
+}
+
+/// Endpoint exposed by the resident daemon.
+const DAEMON_ENDPOINT: Endpoint = Endpoint {
+    service: identity::DAEMON_SERVICE,
+    path: identity::DAEMON_OBJECT_PATH,
+    interface: identity::DAEMON_INTERFACE,
+};
+
+/// Endpoint exposed by the short-lived UI process.
+const UI_ENDPOINT: Endpoint = Endpoint {
+    service: identity::UI_SERVICE,
+    path: identity::UI_OBJECT_PATH,
+    interface: identity::UI_INTERFACE,
+};
 
 /// D-Bus interface implemented by the resident daemon.
 struct LauncherInterface {
@@ -95,48 +107,35 @@ pub struct SingleInstance {
 impl SingleInstance {
     /// Attempts to acquire the resident daemon name.
     pub async fn acquire(events: flume::Sender<ControlEvent>) -> Result<AcquireResult> {
-        let connection = Connection::session().await?;
-        info!("requesting resident daemon name");
-        let reply = match connection
-            .request_name_with_flags(SERVICE_NAME, RequestNameFlags::DO_NOT_QUEUE)
-            .await
-        {
-            Ok(reply) => reply,
-            Err(zbus::Error::NameTaken) => return Ok(AcquireResult::AlreadyRunning),
-            Err(error) => return Err(error.into()),
+        let Some(connection) = acquire_connection(DAEMON_ENDPOINT).await? else {
+            return Ok(AcquireResult::AlreadyRunning);
         };
-        info!(?reply, "resident daemon name reply");
-
-        match reply {
-            RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => {
-                connection
-                    .object_server()
-                    .at(OBJECT_PATH, LauncherInterface { events })
-                    .await?;
-                info!(service = SERVICE_NAME, "resident daemon service acquired");
-                Ok(AcquireResult::Owner(Self {
-                    _connection: connection,
-                }))
-            }
-            RequestNameReply::Exists | RequestNameReply::InQueue => {
-                Ok(AcquireResult::AlreadyRunning)
-            }
-        }
+        connection
+            .object_server()
+            .at(DAEMON_ENDPOINT.path, LauncherInterface { events })
+            .await?;
+        info!(
+            service = DAEMON_ENDPOINT.service,
+            "resident daemon service acquired"
+        );
+        Ok(AcquireResult::Owner(Self {
+            _connection: connection,
+        }))
     }
 
     /// Toggles the launcher through the resident daemon.
     pub async fn toggle_existing() -> Result<()> {
-        call_method(SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME, "Toggle").await
+        call_method(DAEMON_ENDPOINT, "Toggle").await
     }
 
     /// Shows the launcher through the resident daemon.
     pub async fn show_existing() -> Result<()> {
-        call_method(SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME, "Show").await
+        call_method(DAEMON_ENDPOINT, "Show").await
     }
 
     /// Hides the launcher through the resident daemon.
     pub async fn hide_existing() -> Result<()> {
-        call_method(SERVICE_NAME, OBJECT_PATH, INTERFACE_NAME, "Hide").await
+        call_method(DAEMON_ENDPOINT, "Hide").await
     }
 }
 
@@ -149,56 +148,72 @@ pub struct UiInstance {
 impl UiInstance {
     /// Attempts to acquire the UI process name.
     pub async fn acquire(events: flume::Sender<ControlEvent>) -> Result<UiAcquireResult> {
-        let connection = Connection::session().await?;
-        info!("requesting launcher UI name");
-        let reply = match connection
-            .request_name_with_flags(UI_SERVICE_NAME, RequestNameFlags::DO_NOT_QUEUE)
-            .await
-        {
-            Ok(reply) => reply,
-            Err(zbus::Error::NameTaken) => return Ok(UiAcquireResult::AlreadyRunning),
-            Err(error) => return Err(error.into()),
+        let Some(connection) = acquire_connection(UI_ENDPOINT).await? else {
+            return Ok(UiAcquireResult::AlreadyRunning);
         };
-
-        match reply {
-            RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => {
-                connection
-                    .object_server()
-                    .at(UI_OBJECT_PATH, UiInterface { events })
-                    .await?;
-                info!(service = UI_SERVICE_NAME, "launcher UI service acquired");
-                Ok(UiAcquireResult::Owner(Self {
-                    _connection: connection,
-                }))
-            }
-            RequestNameReply::Exists | RequestNameReply::InQueue => {
-                Ok(UiAcquireResult::AlreadyRunning)
-            }
-        }
+        connection
+            .object_server()
+            .at(UI_ENDPOINT.path, UiInterface { events })
+            .await?;
+        info!(
+            service = UI_ENDPOINT.service,
+            "launcher UI service acquired"
+        );
+        Ok(UiAcquireResult::Owner(Self {
+            _connection: connection,
+        }))
     }
 
     /// Toggles an existing UI process.
     pub async fn toggle_existing() -> Result<()> {
-        call_method(UI_SERVICE_NAME, UI_OBJECT_PATH, UI_INTERFACE_NAME, "Toggle").await
+        call_method(UI_ENDPOINT, "Toggle").await
     }
 
     /// Shows an existing UI process.
     pub async fn show_existing() -> Result<()> {
-        call_method(UI_SERVICE_NAME, UI_OBJECT_PATH, UI_INTERFACE_NAME, "Show").await
+        call_method(UI_ENDPOINT, "Show").await
     }
 
     /// Hides an existing UI process.
     pub async fn hide_existing() -> Result<()> {
-        call_method(UI_SERVICE_NAME, UI_OBJECT_PATH, UI_INTERFACE_NAME, "Hide").await
+        call_method(UI_ENDPOINT, "Hide").await
     }
 }
 
-/// Calls a no-argument method on one of Qlix's D-Bus services.
-async fn call_method(service: &str, path: &str, interface: &str, method: &str) -> Result<()> {
+/// Acquires a well-known name and returns the owning connection.
+async fn acquire_connection(endpoint: Endpoint) -> Result<Option<Connection>> {
     let connection = Connection::session().await?;
-    info!(service, method, "calling Qlix D-Bus method");
+    info!(service = endpoint.service, "requesting D-Bus name");
+    let reply = match connection
+        .request_name_with_flags(endpoint.service, RequestNameFlags::DO_NOT_QUEUE)
+        .await
+    {
+        Ok(reply) => reply,
+        Err(zbus::Error::NameTaken) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    info!(?reply, service = endpoint.service, "D-Bus name reply");
+    Ok(match reply {
+        RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner => Some(connection),
+        RequestNameReply::Exists | RequestNameReply::InQueue => None,
+    })
+}
+
+/// Calls a no-argument method on one of Qlix's D-Bus services.
+async fn call_method(endpoint: Endpoint, method: &str) -> Result<()> {
+    let connection = Connection::session().await?;
+    info!(
+        service = endpoint.service,
+        method, "calling Qlix D-Bus method"
+    );
     connection
-        .call_method(Some(service), path, Some(interface), method, &())
+        .call_method(
+            Some(endpoint.service),
+            endpoint.path,
+            Some(endpoint.interface),
+            method,
+            &(),
+        )
         .await?;
     Ok(())
 }

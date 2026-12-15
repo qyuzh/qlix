@@ -27,8 +27,27 @@ impl ItemKind {
     }
 }
 
-/// A built-in desktop session action that Qlix can execute safely.
+/// The kind of filesystem entry stored in the persistent index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// A regular file.
+    File,
+    /// A directory.
+    Directory,
+}
+
+impl FileKind {
+    /// Converts a persisted file kind into a search-result kind.
+    pub fn item_kind(self) -> ItemKind {
+        match self {
+            Self::File => ItemKind::File,
+            Self::Directory => ItemKind::Directory,
+        }
+    }
+}
+
+/// A built-in desktop session action that Qlix can execute safely.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SystemAction {
     /// End the current GNOME session.
     LogOut,
@@ -91,6 +110,31 @@ impl SystemAction {
     }
 }
 
+/// The action performed when a launcher result is activated.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SearchTarget {
+    /// A desktop entry identified by its `.desktop` file path.
+    Desktop(PathBuf),
+    /// A regular file identified by its filesystem path.
+    File(PathBuf),
+    /// A directory identified by its filesystem path.
+    Directory(PathBuf),
+    /// A fixed desktop session action.
+    System(SystemAction),
+}
+
+impl SearchTarget {
+    /// Returns the user-facing category of this target.
+    pub fn kind(&self) -> ItemKind {
+        match self {
+            Self::Desktop(_) => ItemKind::Application,
+            Self::File(_) => ItemKind::File,
+            Self::Directory(_) => ItemKind::Directory,
+            Self::System(_) => ItemKind::SystemAction,
+        }
+    }
+}
+
 /// A single result shown in the launcher.
 #[derive(Debug, Clone)]
 pub struct SearchItem {
@@ -100,57 +144,73 @@ pub struct SearchItem {
     pub title: String,
     /// Secondary text displayed below the title.
     pub subtitle: String,
-    /// Result category.
-    pub kind: ItemKind,
     /// Optional icon path resolved from the Freedesktop icon theme.
     pub icon: Option<PathBuf>,
-    /// Path used when the item is activated.
-    pub target: PathBuf,
-    /// Fixed system action associated with this result, when applicable.
-    pub system_action: Option<SystemAction>,
+    /// Target that determines how the result is activated.
+    pub target: SearchTarget,
     /// Ranking score. Larger values sort first.
     pub score: i64,
 }
 
 impl SearchItem {
-    /// Creates a new search result.
-    ///
-    /// The `score` is intentionally part of the constructor because ranking is
-    /// produced by the search layer and must survive merging.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    /// Creates an application result targeting a desktop entry.
+    pub fn application(
         id: impl Into<String>,
         title: impl Into<String>,
         subtitle: impl Into<String>,
-        kind: ItemKind,
         icon: Option<PathBuf>,
-        target: impl Into<PathBuf>,
+        desktop_path: impl Into<PathBuf>,
         score: i64,
     ) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
             subtitle: subtitle.into(),
-            kind,
             icon,
-            target: target.into(),
-            system_action: None,
+            target: SearchTarget::Desktop(desktop_path.into()),
             score,
         }
     }
 
-    /// Creates a system-action result.
+    /// Creates a file or directory result.
+    pub fn file(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        path: impl Into<PathBuf>,
+        kind: FileKind,
+        score: i64,
+    ) -> Self {
+        let path = path.into();
+        let target = match kind {
+            FileKind::File => SearchTarget::File(path),
+            FileKind::Directory => SearchTarget::Directory(path),
+        };
+        Self {
+            id: id.into(),
+            title: title.into(),
+            subtitle: subtitle.into(),
+            icon: None,
+            target,
+            score,
+        }
+    }
+
+    /// Creates a fixed system-action result.
     pub fn for_system_action(action: SystemAction, score: i64) -> Self {
         Self {
             id: action.id().to_string(),
             title: action.title().to_string(),
             subtitle: action.subtitle().to_string(),
-            kind: ItemKind::SystemAction,
             icon: None,
-            target: PathBuf::from(action.id()),
-            system_action: Some(action),
+            target: SearchTarget::System(action),
             score,
         }
+    }
+
+    /// Returns the user-facing category of this result.
+    pub fn kind(&self) -> ItemKind {
+        self.target.kind()
     }
 }
 

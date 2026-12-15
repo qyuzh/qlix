@@ -29,8 +29,9 @@ com.qyuzh.qlix.UI process (visible, then warm for a short grace period)
 
 The daemon never initializes GPUI or wgpu. Pressing the global shortcut causes
 the daemon to either signal an existing UI process or spawn a new one. Hiding
-the launcher exits the UI process immediately, releasing GPU driver mappings,
-font atlases, and renderer memory. Both processes are single-instance through
+the launcher removes its window and keeps the process warm for a short grace
+period; once the period expires, the process releases GPU driver mappings, font
+atlases, and renderer memory. Both processes are single-instance through
 separate D-Bus names.
 
 ## 2. Module layout
@@ -40,32 +41,47 @@ src/
   main.rs
   lib.rs
   app.rs
+  runtime/
+    cli.rs
+    daemon.rs
+    process.rs
+    ui_process.rs
   domain/
     config.rs
     event.rs
+    identity.rs
     model.rs
     query.rs
   platform/
     linux/
       desktop.rs
       icons.rs
-      portal.rs
+      process.rs
   services/
     app_registry.rs
-    file_index.rs
     hotkey.rs
+    indexing/
+      initial.rs
+      walker.rs
+      watcher.rs
     launcher.rs
     search.rs
     single_instance.rs
+    config.rs
   storage/
     db.rs
+    migrations.rs
   ui/
     actions.rs
-    launcher.rs
+    launcher/
+      mod.rs
+      state.rs
 ```
 
 `domain` contains no GPUI, Tokio, SQLite, or process types. `storage` contains
-SQLite only. `platform/linux` contains XDG and desktop integration.
+SQLite only. `platform/linux` contains XDG/desktop integration, icon lookup, and
+detached process spawning. `runtime` owns process-mode wiring; `app.rs` owns
+the UI process lifecycle.
 
 ## 3. Startup sequence
 
@@ -95,10 +111,9 @@ starts `qlix --hidden`, waits for its D-Bus name, and then sends the request.
 `LauncherView` owns:
 
 - `Entity<InputState>` for the search field.
-- `Vec<SearchItem>` for the current result set.
-- `selected: usize` for keyboard selection.
+- `LauncherState` with results, selection, expansion, search status, and query
+  generation.
 - `IndexStatus` for background indexing feedback.
-- A query generation counter used to discard stale results.
 - Subscriptions for input events.
 
 Keyboard actions:
@@ -112,7 +127,6 @@ Keyboard actions:
 | Enter | activate selected result |
 | Shift+Enter | reveal selected application desktop file |
 | Esc | hide launcher |
-| Ctrl+R | rebuild index |
 | Ctrl+Q | quit the UI process |
 
 The window is a normal undecorated GPUI window centered on the active display.

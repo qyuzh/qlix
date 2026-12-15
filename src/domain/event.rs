@@ -25,6 +25,13 @@ pub enum AppEvent {
         /// Ranked results.
         results: Vec<SearchItem>,
     },
+    /// A search failed for a specific query generation.
+    SearchFailed {
+        /// Query generation that failed.
+        generation: u64,
+        /// Human-readable failure message.
+        message: String,
+    },
     /// Indexing status changed.
     IndexStatus(IndexStatus),
     /// A launch or open operation failed.
