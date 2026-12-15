@@ -51,6 +51,8 @@ pub const LAUNCHER_PANEL_WIDTH: f32 = 760.0;
 pub const LAUNCHER_COLLAPSED_PANEL_HEIGHT: f32 = 56.0;
 /// Expanded launcher panel height.
 pub const LAUNCHER_EXPANDED_PANEL_HEIGHT: f32 = 520.0;
+/// Delay before starting a background search after the query changes.
+pub const SEARCH_DEBOUNCE: Duration = Duration::from_millis(40);
 
 /// Main launcher view.
 pub struct LauncherView {
@@ -84,7 +86,7 @@ pub struct LauncherView {
     scroll_handle: VirtualListScrollHandle,
     /// Input event subscriptions.
     _subscriptions: Vec<Subscription>,
-    /// Debounced search task.
+    /// Background debounced search task, cancelled when a newer query starts.
     _search_task: Option<Task<()>>,
     /// Event pump task.
     _event_task: Task<()>,
@@ -130,7 +132,7 @@ impl LauncherView {
             move |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     let query = input.read(cx).value().to_string();
-                    this.query_changed(query, window, cx);
+                    this.query_changed(query, cx);
                 }
                 InputEvent::PressEnter { shift, .. } => {
                     this.activate_selected(*shift, window, cx);
@@ -198,19 +200,18 @@ impl LauncherView {
     }
 
     /// Starts a debounced search for a new query.
-    fn query_changed(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn query_changed(&mut self, query: String, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.expanded = !query.trim().is_empty();
         self.searching = self.expanded;
+        self._search_task.take();
         let generation = self.generation;
         let search = self.search.clone();
         let events = self.events.clone();
+        let executor = cx.background_executor().clone();
 
-        self._search_task = Some(cx.spawn_in(window, async move |_, window| {
-            window
-                .background_executor()
-                .timer(Duration::from_millis(40))
-                .await;
+        self._search_task = Some(cx.background_spawn(async move {
+            executor.timer(SEARCH_DEBOUNCE).await;
 
             match search.search(&query).await {
                 Ok(results) => {

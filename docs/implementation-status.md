@@ -6,6 +6,8 @@
 - XDG, Flatpak, and Snap desktop-entry discovery.
 - Freedesktop icon lookup.
 - Fuzzy application search using `nucleo-matcher`.
+- Query debounce, application matching, file ranking, and deduplication run on
+  the background executor; only the latest generation updates the UI.
 - `gtk-launch` application launch with `gio launch` and safe `Exec` fallbacks.
 - Searchable logout, restart, and power-off actions through
   `gnome-session-quit` with GNOME confirmation prompts enabled.

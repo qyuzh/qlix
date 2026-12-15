@@ -126,17 +126,31 @@ The daemon remains alive throughout.
 ## 5. Search pipeline
 
 ```text
-query change
-  -> normalize Unicode
-  -> debounce 40 ms
-  -> increment generation
-  -> search applications in memory
-  -> query SQLite FTS5 for file candidates
-  -> rank candidates
-  -> merge and deduplicate
-  -> drop stale generation
-  -> update UI
+main thread
+  query change
+    -> increment generation
+    -> cancel previous background search task
+    -> spawn background search task
+
+background executor
+  debounce 40 ms
+    -> search applications in memory
+    -> query SQLite FTS5 for file candidates
+    -> rank candidates
+    -> merge and deduplicate
+    -> send SearchCompleted { generation, results }
+
+main thread
+  event pump
+    -> drop stale generation
+    -> update UI
 ```
+
+The GPUI main thread never runs application fuzzy matching, file-result
+scoring, sorting, or deduplication. It only schedules and cancels search tasks,
+receives completed events, and updates the view. SQLite work executes on the
+`tokio-rusqlite` worker thread; all search stages run on the GPUI background
+executor.
 
 Normalization uses NFKC and lowercase conversion. Empty queries return recent
 applications.
