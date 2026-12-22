@@ -1,4 +1,4 @@
-//! Events exchanged between the GPUI view and background services.
+//! Events exchanged between launcher UI backends and background services.
 
 use crate::domain::model::{IndexStatus, SearchItem};
 

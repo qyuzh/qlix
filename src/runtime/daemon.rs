@@ -1,15 +1,17 @@
-//! Resident daemon lifecycle and UI-process handoff.
+//! Resident launcher lifecycle for single-process CPUI and split-process GPUI builds.
 
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+#[cfg(feature = "ui-gpui")]
+use qlix::services::single_instance::UiInstance;
 use qlix::{
     domain::event::ControlEvent,
     services::{
         config::ConfigStore,
         hotkey::HotkeyService,
         indexing::{initial::FileIndexer, watcher::FileWatcher},
-        single_instance::{AcquireResult, SingleInstance, UiInstance},
+        single_instance::{AcquireResult, SingleInstance},
     },
     storage::db::IndexDatabase,
 };
@@ -36,6 +38,7 @@ pub(crate) enum DaemonAction {
 }
 
 /// Action applied to an existing on-demand UI process.
+#[cfg(feature = "ui-gpui")]
 #[derive(Debug, Clone, Copy)]
 enum UiAction {
     /// Show the existing launcher window.
@@ -81,7 +84,11 @@ async fn request_daemon_action(action: DaemonAction) -> Result<()> {
     }
 }
 
-/// Runs the lightweight resident daemon without initializing GPUI.
+/// Runs the resident launcher for the compiled UI backend.
+///
+/// The default single-process CPUI build includes the CPUI event loop here;
+/// optional GPUI builds run a lightweight daemon and hand off to a separate UI
+/// process on demand.
 pub(crate) fn run(rebuild_index: bool) -> Result<()> {
     let config_store = ConfigStore::new()?;
     let config = config_store.load();
@@ -121,10 +128,51 @@ pub(crate) fn run(rebuild_index: bool) -> Result<()> {
         }
     });
 
-    runtime.block_on(run_daemon_loop(control_rx))
+    #[cfg(all(feature = "ui-gpui", feature = "ui-cpui"))]
+    if super::cpui_selected() {
+        return run_cpui_resident(
+            config.max_results,
+            config_store.paths.index_file(),
+            control_rx,
+            &runtime,
+        );
+    }
+
+    #[cfg(all(feature = "ui-cpui", not(feature = "ui-gpui")))]
+    return run_cpui_resident(
+        config.max_results,
+        config_store.paths.index_file(),
+        control_rx,
+        &runtime,
+    );
+
+    #[cfg(feature = "ui-gpui")]
+    return runtime.block_on(run_daemon_loop(control_rx));
+}
+
+/// Runs the resident CPUI application in the single-process CPUI variant.
+#[cfg(feature = "ui-cpui")]
+fn run_cpui_resident(
+    max_results: usize,
+    index_path: std::path::PathBuf,
+    control_rx: flume::Receiver<ControlEvent>,
+    runtime: &tokio::runtime::Runtime,
+) -> Result<()> {
+    info!("Qlix CPUI resident launcher ready");
+    let app = qlix::cpui::CpuiApplication::new(
+        max_results,
+        index_path,
+        control_rx,
+        false,
+        None,
+        runtime.handle().clone(),
+    );
+    cpui::run_in_background(qlix::cpui::window_options(), app)
+        .map_err(|error| anyhow::anyhow!("CPUI launcher failed: {error}"))
 }
 
 /// Runs the daemon event loop until the process is explicitly stopped.
+#[cfg(feature = "ui-gpui")]
 async fn run_daemon_loop(control_rx: flume::Receiver<ControlEvent>) -> Result<()> {
     info!("Qlix daemon ready");
     while let Ok(event) = control_rx.recv_async().await {
@@ -141,6 +189,7 @@ async fn run_daemon_loop(control_rx: flume::Receiver<ControlEvent>) -> Result<()
 }
 
 /// Applies an action to the visible UI or starts a new UI process.
+#[cfg(feature = "ui-gpui")]
 async fn request_ui(action: UiAction) {
     let result = match action {
         UiAction::Show => UiInstance::show_existing().await,

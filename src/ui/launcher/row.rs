@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use super::LauncherView;
-use crate::domain::model::SearchItem;
+use crate::domain::{model::SearchItem, theme::SELECTION_BACKGROUND};
 
 /// Renders one search result with its current selection state.
 pub(super) fn render_row(
@@ -35,7 +35,9 @@ pub(super) fn render_row(
         .gap_3()
         .items_center()
         .rounded(px(8.))
-        .when(selected, |this| this.bg(cx.theme().accent))
+        .when(selected, |this| {
+            this.bg(gpui_kit::rgb(SELECTION_BACKGROUND))
+        })
         .on_click(cx.listener(move |this, _, window, cx| {
             this.state.selected = index;
             this.activate_selected(false, window, cx);

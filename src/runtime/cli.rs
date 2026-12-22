@@ -8,7 +8,7 @@ use tracing::warn;
 struct Args {
     /// Start only the resident daemon.
     hidden: bool,
-    /// Start the internal GPUI UI process.
+    /// Start the internal UI process.
     ui: bool,
     /// Toggle an existing launcher.
     toggle: bool,
@@ -36,7 +36,7 @@ pub(crate) enum Command {
         /// Rebuild the file index before watching.
         rebuild_index: bool,
     },
-    /// Run the on-demand GPUI process.
+    /// Run the on-demand UI process.
     Ui,
     /// Print command help.
     Help,

@@ -2,7 +2,6 @@
 
 mod render;
 mod row;
-mod state;
 
 use std::time::Duration;
 
@@ -20,11 +19,11 @@ use gpui_kit::{
 use crate::{
     domain::{
         event::{AppEvent, ControlEvent},
+        launcher_state::LauncherState,
         model::IndexStatus,
     },
     services::{launcher::LauncherService, search::SearchService},
 };
-use state::LauncherState;
 
 /// Dependencies and initial state for a launcher window.
 pub struct LauncherViewInit {

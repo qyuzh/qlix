@@ -1,6 +1,6 @@
 //! Stable application and D-Bus identity constants.
 
-/// Application ID used by the GPUI window and desktop portals.
+/// Application ID used by launcher windows and desktop portals.
 pub const APP_ID: &str = "com.qyuzh.qlix";
 /// D-Bus service name owned by the resident daemon.
 pub const DAEMON_SERVICE: &str = "com.qyuzh.qlix.Launcher";

@@ -2,37 +2,34 @@
 
 ## 1. Architecture summary
 
-The project uses a lightweight resident daemon plus a short-lived UI process:
+The default CPUI build uses one resident process. The optional GPUI build keeps
+the daemon + short-lived UI process split:
 
 ```text
-com.qyuzh.qlix.Launcher daemon
-  Tokio runtime
-    D-Bus Toggle/Show/Hide
-    GlobalShortcuts portal
-    File indexer
-    Bounded filesystem watcher
+Default ui-cpui: single resident process
+  com.qyuzh.qlix.Launcher
+    Tokio runtime: D-Bus, GlobalShortcuts, file indexer, watcher
+    Main thread: CPUI event loop
+      CpuiApplication / software renderer
+      background search worker -> shared SearchService / SQLite FTS5
+    Toggle/Show -> open window; Hide/Esc -> close window, keep process resident
 
+Optional ui-gpui: daemon + on-demand UI process
+  com.qyuzh.qlix.Launcher
+    Tokio runtime: D-Bus, GlobalShortcuts, file indexer, watcher
           Toggle / Show
                 |
                 v
-com.qyuzh.qlix.UI process (visible, then warm for a short grace period)
-  GPUI main thread
-    LauncherView
-      InputState
-      result list
-      keyboard actions
-  Tokio runtime
-    AppRegistry
-    SearchService
-    LauncherService
+  com.qyuzh.qlix.UI process (short-lived, warm for a grace period)
+    GPUI Kit main thread: LauncherView / InputState / result list
+    Tokio runtime: shared services / search
 ```
 
-The daemon never initializes GPUI or wgpu. Pressing the global shortcut causes
-the daemon to either signal an existing UI process or spawn a new one. Hiding
-the launcher removes its window and keeps the process warm for a short grace
-period; once the period expires, the process releases GPU driver mappings, font
-atlases, and renderer memory. Both processes are single-instance through
-separate D-Bus names.
+CPUI keeps no window or software framebuffer while hidden, but remains resident
+as the daemon. GPUI removes its window when hidden and exits after
+`ui_warm_timeout_secs`, releasing GPU driver mappings and font atlases. Installed
+builds enable exactly one UI feature (`ui-cpui`, the default, or `ui-gpui`);
+development builds may enable both for comparison.
 
 ## 2. Module layout
 
@@ -40,16 +37,20 @@ separate D-Bus names.
 src/
   main.rs
   lib.rs
-  app.rs
+  app.rs                 # GPUI UI lifecycle (ui-gpui)
+  cpui/                  # CPUI backend and background worker (ui-cpui)
   runtime/
     cli.rs
     daemon.rs
     process.rs
-    ui_process.rs
+    ui_process.rs        # compiled-backend dispatch
+    gpui_ui_process.rs
+    cpui_ui_process.rs
   domain/
     config.rs
     event.rs
     identity.rs
+    launcher_state.rs    # shared pure UI state
     model.rs
     query.rs
   platform/
@@ -71,50 +72,59 @@ src/
   storage/
     db.rs
     migrations.rs
-  ui/
+  ui/                    # GPUI views and actions (ui-gpui)
     actions.rs
     launcher/
       mod.rs
-      state.rs
+      render.rs
+      row.rs
 ```
 
-`domain` contains no GPUI, Tokio, SQLite, or process types. `storage` contains
-SQLite only. `platform/linux` contains XDG/desktop integration, icon lookup, and
-detached process spawning. `runtime` owns process-mode wiring; `app.rs` owns
-the UI process lifecycle.
+`domain` contains no GPUI, CPUI, Tokio, SQLite, or process types. `storage`
+contains SQLite only. `platform/linux` contains XDG/desktop integration, icon
+lookup, and detached process spawning. `runtime` owns process-mode wiring;
+`app.rs` owns the GPUI lifecycle; `cpui/` owns the CPUI lifecycle and renderer
+glue.
 
 ## 3. Startup sequence
 
-Daemon startup (`qlix --hidden`):
+Default CPUI startup (`qlix --hidden`):
 
 1. Load configuration and initialize tracing.
 2. Build a four-worker Tokio runtime.
 3. Acquire `com.qyuzh.qlix.Launcher` and start the D-Bus interface.
 4. Open SQLite and reuse an existing persistent file index.
-5. Start the GlobalShortcuts portal listener.
-6. Start a bounded, exclusion-aware filesystem watcher.
-7. Wait for Toggle/Show/Hide commands without starting GPUI.
+5. Start the GlobalShortcuts portal listener and the bounded watcher/indexer.
+6. Enter the CPUI event loop on the main thread with no window yet.
+7. On Toggle/Show, open the CPUI window in the same process. On Hide/Esc or
+   result activation, close the window to release the framebuffer while the
+   daemon process remains resident.
 
-UI startup (`qlix --ui`):
+Optional GPUI startup (`qlix --hidden` then `qlix --ui`):
 
-1. Acquire `com.qyuzh.qlix.UI` to reject duplicate UI processes.
-2. Open SQLite and discover desktop applications.
-3. Initialize GPUI, fonts, wgpu, and the single launcher window.
-4. Remove the window when hidden or when a result is launched.
-5. Exit after `ui_warm_timeout_secs` if no new Show/Toggle request arrives.
+1. The resident daemon owns `com.qyuzh.qlix.Launcher`, indexing, watcher, and
+   global shortcuts.
+2. On Toggle/Show the daemon signals an existing `com.qyuzh.qlix.UI` process or
+   spawns `qlix --ui`.
+3. The GPUI UI process opens SQLite, discovers applications, initializes GPUI,
+   fonts, wgpu, and the launcher window.
+4. Hiding removes the window; the UI process exits after
+   `ui_warm_timeout_secs` if no new Show/Toggle request arrives.
+
+When both UI features are compiled for development, `QLIX_UI_BACKEND=gpui`
+selects the GPUI split path; otherwise CPUI is used.
 
 `qlix --toggle` first asks the daemon to toggle. If the daemon is absent, it
 starts `qlix --hidden`, waits for its D-Bus name, and then sends the request.
 
 ## 4. UI model
 
-`LauncherView` owns:
-
-- `Entity<InputState>` for the search field.
-- `LauncherState` with results, selection, expansion, search status, and query
-  generation.
-- `IndexStatus` for background indexing feedback.
-- Subscriptions for input events.
+Both backends share the pure `LauncherState` in `domain/` and expose the same
+keyboard model. The GPUI `LauncherView` additionally owns `Entity<InputState>`
+and subscriptions; the CPUI application owns its query buffer, worker channels,
+and D-Bus control bridge. In the default CPUI build it also owns the resident
+process event loop; the warm-exit epoch is only used by standalone UI-process
+launches.
 
 Keyboard actions:
 
@@ -129,42 +139,60 @@ Keyboard actions:
 | Esc | hide launcher |
 | Ctrl+Q | quit the UI process |
 
-The window is a normal undecorated GPUI window centered on the active display.
-It must not rely on `wlr-layer-shell` because the primary target is GNOME.
-GPUI's process-wide `App::hide` is not implemented on Linux, so hiding the
-launcher closes its window. The UI process remains warm for 30 seconds by
-default, making a quick second toggle immediate. If it is not reused within
-that window, the process exits and releases GPU, font, and renderer memory.
-The daemon remains alive throughout.
+GPUI uses a normal undecorated window centered on the active display. CPUI
+uses a transparent full-work-area window with a rounded dark panel, matching
+the existing launcher visual language. Neither path depends on
+`wlr-layer-shell`, because the primary target is GNOME. CPUI closes its window
+when hidden or after activation, releasing the software framebuffer while the
+single resident process remains alive. GPUI removes its window from the
+short-lived UI process and exits after the warm grace period. The daemon or
+single-process CPUI event loop remains alive throughout.
 
 ## 5. Search pipeline
 
 ```text
-main thread
-  query change
-    -> increment generation
-    -> cancel previous background search task
-    -> spawn background search task
+GPUI path
+  main thread
+    query change
+      -> increment generation
+      -> cancel previous background search task
+      -> spawn background search task
 
-background executor
-  debounce 40 ms
-    -> search applications in memory
-    -> query SQLite FTS5 for file candidates
-    -> rank candidates
-    -> merge and deduplicate
-    -> send SearchCompleted { generation, results }
+  background executor
+    debounce 40 ms
+      -> search applications in memory
+      -> query SQLite FTS5 for file candidates
+      -> rank candidates
+      -> merge and deduplicate
+      -> send SearchCompleted { generation, results }
 
-main thread
-  event pump
-    -> drop stale generation
-    -> update UI
+  main thread
+    event pump
+      -> drop stale generation
+      -> update UI
+
+CPUI path
+  main thread
+    query change
+      -> increment generation
+      -> send SearchRequest { generation, query } to worker
+
+  current-thread Tokio worker
+    trailing 40 ms debounce and coalesce
+      -> same SearchService pipeline
+      -> send AppEvent
+      -> wake CPUI with Waker
+
+  main thread
+    update pass
+      -> drop stale generation
+      -> update UI
 ```
 
-The GPUI main thread never runs application fuzzy matching, file-result
-scoring, sorting, or deduplication. It only schedules and cancels search tasks,
-receives completed events, and updates the view. SQLite work executes on the
-`tokio-rusqlite` worker thread; all search stages run on the GPUI background
-executor.
+The UI main thread never runs application fuzzy matching, file-result scoring,
+sorting, or deduplication. GPUI uses its background executor; CPUI starts a
+dedicated current-thread Tokio search worker and wakes the UI with `Waker`.
+SQLite work executes on the `tokio-rusqlite` worker thread in both cases.
 
 Normalization uses NFKC and lowercase conversion. Empty queries return recent
 applications.
@@ -323,15 +351,16 @@ Core unit tests:
 - FTS5 insert/search.
 - Stale generation rejection.
 
-Integration tests use temporary directories. GPUI UI tests are limited to
-keyboard behavior and result selection. Manual smoke tests cover GNOME
-Wayland, Chinese IME input, multi-monitor, HiDPI, and portal permission flow.
+Integration tests use temporary directories. UI tests are limited to
+user-visible keyboard behavior and result selection; layout details are not
+unit-tested. Manual smoke tests cover GNOME Wayland, Chinese IME input,
+multi-monitor, HiDPI, portal permission flow, and both feature variants.
 
 ## 12. Milestones
 
 ### M0: technical spike
 
-- GPUI window.
+- Feature-selected GPUI or CPUI window.
 - Global shortcut portal.
 - Single-instance toggle.
 - `gtk-launch` with safe fallbacks.

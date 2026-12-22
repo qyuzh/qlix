@@ -7,5 +7,7 @@
 pub mod config;
 pub mod event;
 pub mod identity;
+pub mod launcher_state;
 pub mod model;
 pub mod query;
+pub mod theme;

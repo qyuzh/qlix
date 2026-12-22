@@ -1,7 +1,11 @@
 //! Runtime composition and process-mode dispatch for the Qlix binary.
 
 mod cli;
+#[cfg(feature = "ui-cpui")]
+mod cpui_ui_process;
 mod daemon;
+#[cfg(feature = "ui-gpui")]
+mod gpui_ui_process;
 mod process;
 mod ui_process;
 
@@ -11,6 +15,25 @@ use anyhow::{Context, Result};
 use tracing_subscriber::EnvFilter;
 
 use cli::Command;
+
+/// Returns whether the compiled feature set selects the CPUI backend.
+///
+/// A CPUI-only build always selects CPUI. When both features are enabled for
+/// development, `QLIX_UI_BACKEND=gpui` selects GPUI and otherwise CPUI is used.
+pub(crate) fn cpui_selected() -> bool {
+    #[cfg(all(feature = "ui-gpui", feature = "ui-cpui"))]
+    {
+        std::env::var_os("QLIX_UI_BACKEND").as_deref() != Some(std::ffi::OsStr::new("gpui"))
+    }
+    #[cfg(all(feature = "ui-cpui", not(feature = "ui-gpui")))]
+    {
+        true
+    }
+    #[cfg(not(feature = "ui-cpui"))]
+    {
+        false
+    }
+}
 
 /// Runs the requested Qlix process mode.
 pub fn run() -> Result<()> {

@@ -14,10 +14,11 @@ pub struct AppConfig {
     pub max_results: usize,
     /// Whether the launcher hides when the window loses focus.
     pub hide_on_focus_lost: bool,
-    /// Seconds to keep the GPUI process warm after the launcher hides.
+    /// Seconds to keep a separate UI process warm after the launcher hides.
     ///
-    /// A warm process makes the next toggle immediate. Set this to zero to exit
-    /// the UI process as soon as the window hides and release memory instantly.
+    /// This applies to GPUI builds and the standalone CPUI `--ui` process. The
+    /// default single-process CPUI build keeps its resident process alive and
+    /// only closes the window, releasing the software framebuffer.
     pub ui_warm_timeout_secs: u64,
     /// File indexing settings.
     pub index: IndexConfig,
@@ -83,17 +84,64 @@ pub fn default_excludes() -> Vec<String> {
         "node_modules",
         ".cache",
         ".local/share/Trash",
+        ".npm",
+        ".yarn",
+        ".pnpm-store",
+        ".local/share/pnpm/store",
+        ".bun",
+        ".deno",
+        ".next",
+        ".nuxt",
+        ".turbo",
+        ".parcel-cache",
+        ".vite",
+        ".vscode",
+        ".idea",
         "__pycache__",
         ".venv",
         "venv",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".tox",
+        ".nox",
         "dist",
         "build",
         ".gradle",
         ".m2",
         ".cargo/registry",
+        ".cargo/git",
         ".rustup",
+        "go/pkg/mod",
     ]
     .into_iter()
     .map(str::to_string)
     .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::domain::query::path_has_excluded_component;
+
+    /// Verifies that common package-manager caches are excluded from the default index.
+    #[test]
+    fn default_excludes_package_manager_caches() {
+        let excludes = default_excludes();
+        for path in [
+            "/home/user/.npm/_cacache/index-v5/cache",
+            "/home/user/.yarn/cache/pkg.zip",
+            "/home/user/.cargo/git/checkouts/project",
+            "/home/user/go/pkg/mod/example.com/module",
+            "/home/user/.vscode/settings.json",
+            "/home/user/.idea/workspace.xml",
+        ] {
+            assert!(
+                path_has_excluded_component(Path::new(path), &excludes),
+                "{path} should be excluded"
+            );
+        }
+    }
 }

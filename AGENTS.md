@@ -8,15 +8,20 @@ Rust 2024.
 
 ## Product constraints
 
-- A lightweight resident daemon owns D-Bus, global shortcuts, file indexing, and
-  filesystem watching.
-- GPUI runs only in a short-lived UI process. The UI removes its window when
-  hidden and exits after a configurable warm grace period (30 seconds by
-  default) so repeated toggles stay immediate without keeping GPU resources
-  resident indefinitely.
-- GPUI Kit owns the UI and must stay on the UI process's main thread.
+- The default `ui-cpui` build runs as a single resident process that owns D-Bus,
+  global shortcuts, file indexing, filesystem watching, and the CPUI event loop.
+  Hiding closes the CPUI window and releases the software framebuffer without
+  exiting the resident process.
+- The optional `ui-gpui` build remains supported with a lightweight resident
+  daemon plus a short-lived GPUI UI process. That UI removes its window when
+  hidden and exits after the configurable warm grace period.
+- Both UI backends are selected by Cargo feature: `ui-cpui` (default,
+  CPU-rendered CPUI) or `ui-gpui` (GPUI Kit). Installed builds compile only the
+  selected backend; development builds may enable both features.
+- The selected UI backend owns the UI main thread. GPUI Kit types must not be
+  used by CPUI, and CPUI types must not leak into domain/storage.
 - Tokio owns background I/O, indexing, database work, D-Bus, and process launch.
-- Never block the GPUI main thread with filesystem scans or SQLite calls.
+- Never block the UI main thread with filesystem scans or SQLite calls.
 - The first supported target is Ubuntu 26.04 with GNOME Wayland. X11 and other
   compositors are compatibility targets, not the primary path.
 - Do not depend on `wlr-layer-shell` being available on GNOME. A normal
@@ -29,8 +34,9 @@ Rust 2024.
 - Built-in session actions are fixed, allow-listed commands. They must use
   `gnome-session-quit` with confirmation prompting enabled and must never
   execute text entered in the search field as a command.
-- The resident daemon must not initialize GPUI, wgpu, Vulkan, or font atlases.
-  Keep idle daemon memory bounded and cap inotify directory watches.
+- The resident daemon must not initialize GPUI, CPUI, wgpu, Vulkan, font
+  atlases, or software renderer state. Keep idle daemon memory bounded and cap
+  inotify directory watches.
 
 ## Rust documentation policy
 
@@ -73,31 +79,36 @@ Prefer small temporary directories and focused integration tests.
 - `services/`: application registry, search, launcher, hotkey, and indexing.
 - `storage/`: SQLite schema and migrations.
 - `platform/linux/`: XDG desktop integration, icon lookup, and portal helpers.
-- `ui/`: GPUI views and keyboard actions.
+- `ui/`: GPUI views and keyboard actions (`ui-gpui`).
+- `cpui/`: CPUI launcher backend, rendering, and search worker (`ui-cpui`).
 
-Keep GPUI types out of `domain/` and `storage/`. Keep filesystem and process
-side effects out of `domain/`.
+Keep GPUI and CPUI types out of `domain/` and `storage/`. Keep filesystem and
+process side effects out of `domain/`.
 
 ## Commands
 
 ```bash
-cargo fmt --check
+cargo fmt --all --check
 cargo clippy --all-targets --all-features -- -D warnings
-cargo test
+cargo test --all-targets
+cargo test --no-default-features --features ui-gpui --lib
 cargo run
+cargo run --no-default-features --features ui-gpui
+./scripts/install-dev.sh --ui cpui
+./scripts/install-dev.sh --ui gpui
 ```
 
 ## Current milestone
 
 The initial implementation is the M0/M1 skeleton:
 
-1. GPUI window and search UI.
+1. Default single-process CPUI and optional GPUI window and search UI.
 2. XDG desktop-entry discovery.
 3. Application search and launch.
 4. Global shortcut portal integration.
 5. Single-instance toggle path.
 6. File index schema and initial indexing foundation.
 7. Built-in logout, restart, and power-off actions.
-8. Lightweight daemon with an on-demand UI process.
+8. Single-process CPUI resident launcher and optional split-process GPUI lifecycle.
 
 File indexing should remain asynchronous and must not delay first paint.

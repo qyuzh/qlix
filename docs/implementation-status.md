@@ -2,7 +2,9 @@
 
 ## Completed in this scaffold
 
-- GPUI Kit launcher window with search input and virtualized results.
+- Default single-process CPUI launcher backend (`ui-cpui`) with search input
+  and virtualized results; optional GPUI Kit backend (`ui-gpui`) remains
+  available.
 - XDG, Flatpak, and Snap desktop-entry discovery.
 - Freedesktop icon lookup.
 - Fuzzy application search using `nucleo-matcher`.
@@ -16,19 +18,25 @@
 - Initial full index, persistent cache reuse, and `--rebuild-index`.
 - Debounced, exclusion-aware `notify` watcher with a bounded directory-watch
   count for incremental updates.
-- Lightweight resident daemon that does not initialize GPUI or GPU resources.
-- Short-lived GPUI UI process with a configurable 30-second warm grace period,
-  so quick reopen operations skip GPU initialization.
+- Single resident CPUI process with D-Bus, global shortcuts, indexing,
+  filesystem watching, and the CPUI event loop. Hiding closes the window and
+  releases the software framebuffer.
+- Optional GPUI daemon + short-lived UI process with a configurable 30-second
+  warm grace period.
 - Runtime process orchestration, platform/linux integration, indexing, storage
   migrations, and launcher UI state are separated into focused modules.
-- Separate daemon/UI D-Bus names for single-instance toggling and duplicate-UI
-  prevention.
+- Daemon D-Bus single-instance control; optional GPUI builds additionally use a
+  UI-process D-Bus name to prevent duplicate windows.
 - Search input is focused immediately and again after the first frame.
 - Compact 56 px rounded search-only window that expands to a 520 px dark result panel only while the query is non-empty.
 - Launcher window origin is positioned above the vertical center of the active display.
 - Escape is handled both as an action binding and as a bubbling key-down fallback.
 - GlobalShortcuts portal integration with `--toggle` fallback.
-- Development desktop entry and install script.
+- CPUI backend integrated into the default single resident process with the
+  same search worker, launch service, D-Bus controls, and keyboard interactions
+  as GPUI.
+- Development desktop entry and install script with `--ui cpui|gpui` feature
+  selection; CPUI is the default.
 
 ## Known limitations
 
@@ -42,7 +50,7 @@
   watcher-overflow recovery state in the UI.
 - When the directory-watch cap is reached, changes outside the watched subset
   require an index rebuild to become visible.
-- The first launcher show after the UI process has exited pays GPU/font
-  initialization cost before the window can paint.
+- The optional GPUI backend pays GPU/font initialization cost on the first show
+  after its warm UI process has exited.
 - Multi-monitor placement is delegated to the compositor.
 - No settings UI yet; configuration is TOML-only.

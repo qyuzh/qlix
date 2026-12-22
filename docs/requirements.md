@@ -16,17 +16,25 @@ selected item.
 - GNOME on Wayland as the primary environment.
 - X11 and non-GNOME compositors are best-effort compatibility targets.
 - Rust 2024 edition.
-- GPUI Kit 0.13 for the UI.
+- CPUI 0.4.3 is the default UI backend; GPUI Kit 0.13 remains available as an
+  optional backend. They are selected at build time through `ui-cpui` (default)
+  or `ui-gpui`.
 - Tokio for background work.
 
 ## 3. Functional requirements
 
 ### 3.1 Global launcher
 
-- A lightweight resident daemon owns D-Bus, global shortcuts, indexing, and
-  filesystem watching.
-- GPUI runs in a short-lived UI process. It stays warm for a configurable grace
-  period after hiding, then exits and releases GPU resources.
+- The default CPUI build runs as a single resident process owning D-Bus, global
+  shortcuts, indexing, filesystem watching, and the CPUI event loop. Hiding
+  closes its window and releases the software framebuffer while the process
+  remains resident.
+- The optional GPUI build uses a lightweight resident daemon plus a short-lived
+  UI process. That UI process stays warm for a configurable grace period after
+  hiding, then exits and releases renderer resources.
+- Both GPUI and CPUI must remain supported. Installed builds compile only the
+  selected backend feature so their dependencies do not leak into each other.
+  `./scripts/install-dev.sh` defaults to `ui-cpui`; `--ui gpui` selects GPUI.
 - A configurable global shortcut shows or hides the launcher.
 - The launcher focuses its search field when shown.
 - `Esc` hides the launcher without quitting the process.
@@ -58,8 +66,11 @@ selected item.
 - Index configured filesystem roots, defaulting to the user's home directory.
 - Exclude common generated and metadata directories by path component:
   `.git`, `.hg`, `.svn`, `target`, `node_modules`, `.cache`,
-  `.local/share/Trash`, `__pycache__`, `.venv`, `venv`, `dist`, `build`,
-  `.gradle`, `.m2`, `.cargo/registry`, and `.rustup`.
+  `.local/share/Trash`, `.npm`, `.yarn`, `.pnpm-store`,
+  `.local/share/pnpm/store`, `.bun`, `.deno`, `.next`, `.nuxt`, `.turbo`,
+  `.parcel-cache`, `.vite`, `.vscode`, `.idea`, `__pycache__`, `.venv`, `venv`,
+  `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`, `dist`, `build`,
+  `.gradle`, `.m2`, `.cargo/registry`, `.cargo/git`, `.rustup`, and `go/pkg/mod`.
 - Do not follow symbolic links by default.
 - Do not cross filesystem boundaries unless a root explicitly asks for it.
 - Search file names and paths without blocking the UI.
@@ -113,9 +124,11 @@ $XDG_STATE_HOME/qlix/launcher.log
 Configuration must be readable without launching the UI. Invalid configuration
 must fall back to safe defaults and emit a warning.
 
-`ui_warm_timeout_secs` controls how long the hidden UI process remains warm.
-Setting it to `0` releases UI memory immediately at the cost of a cold start on
-the next show.
+`ui_warm_timeout_secs` controls how long a separate UI process remains warm
+after hiding. It applies to the optional GPUI build and the standalone CPUI
+`--ui` process. The default single-process CPUI build keeps its resident
+process alive and only closes the window; setting this value to `0` releases a
+split UI process immediately at the cost of a cold start on the next show.
 
 ## 4. Non-functional requirements
 
@@ -126,10 +139,12 @@ the next show.
 - Query P95 under 50 ms for 100,000 indexed files.
 - Query P95 under 100 ms for 1,000,000 indexed files.
 - Resident memory under 200 MB for 1,000,000 indexed files.
-- The idle daemon must stay below 100 MB RSS and must not initialize GPUI, wgpu,
-  Vulkan, or font atlases.
-- A hidden launcher must not leave a UI process resident after the configured
-  warm timeout; the default timeout is 30 seconds.
+- The resident process must stay below 100 MB RSS while hidden and must not
+  keep a window, GPU context, or software framebuffer resident while hidden.
+- The optional GPUI daemon must not initialize GPUI, wgpu, Vulkan, or font
+  atlases before spawning its UI process.
+- A split UI process must exit after the configured 30-second warm timeout when
+  no new show/toggle request arrives.
 - Incremental index visibility under 500 ms.
 
 ### Reliability
