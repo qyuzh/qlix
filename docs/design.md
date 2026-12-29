@@ -270,7 +270,11 @@ logs watch failures and leaves the initial index available.
 ## 8. Application registry
 
 Desktop entries are loaded from XDG application directories. The registry
-deduplicates by desktop ID, with user directories taking precedence.
+deduplicates by desktop ID, with user directories taking precedence. Background
+searches compare a lightweight path/length/mtime fingerprint of desktop files
+and reload the registry when entries are added, removed, or updated, so newly
+installed applications become searchable without restarting the resident
+process.
 
 Launching prefers:
 

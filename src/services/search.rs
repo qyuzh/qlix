@@ -35,7 +35,12 @@ impl SearchService {
     }
 
     /// Searches applications, system actions, and files and merges the ranked results.
+    ///
+    /// The application registry is refreshed when desktop files changed. Call
+    /// this method from a background worker so filesystem metadata checks do not
+    /// block the UI thread.
     pub async fn search(&self, query: &str) -> anyhow::Result<Vec<SearchItem>> {
+        self.registry.refresh_if_changed();
         let mut matcher = new_matcher();
         let mut results = self.search_applications(query, &mut matcher);
 
@@ -87,10 +92,9 @@ impl SearchService {
 
     /// Searches the in-memory application registry with the legacy app ranking.
     fn search_applications(&self, query: &str, matcher: &mut Matcher) -> Vec<SearchItem> {
+        let applications = self.registry.snapshot();
         if query.trim().is_empty() {
-            return self
-                .registry
-                .entries()
+            return applications
                 .iter()
                 .take(self.max_results)
                 .map(|app| {
@@ -106,9 +110,7 @@ impl SearchService {
                 .collect();
         }
 
-        let mut results: Vec<_> = self
-            .registry
-            .entries()
+        let mut results: Vec<_> = applications
             .iter()
             .filter_map(|app| {
                 let score = score_text(query, &app.name, matcher)
@@ -151,6 +153,37 @@ mod tests {
     use crate::domain::model::SearchTarget;
     use crate::services::app_registry::AppRegistry;
     use crate::storage::db::IndexDatabase;
+
+    /// Verifies that an already-running search service discovers a desktop
+    /// entry installed after its initial application scan.
+    #[tokio::test]
+    async fn refreshes_newly_installed_applications_before_searching() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("first.desktop"),
+            "[Desktop Entry]\nType=Application\nName=First App\nExec=first-app\n",
+        )
+        .unwrap();
+        let registry = Arc::new(AppRegistry::discover_from_dirs(vec![
+            directory.path().to_path_buf(),
+        ]));
+        let database = IndexDatabase::open_in_memory().await.unwrap();
+        let service = SearchService::new(registry, database, 20);
+
+        std::fs::write(
+            directory.path().join("newly-installed.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Newly Installed App\nExec=new-app\n",
+        )
+        .unwrap();
+
+        let results = service.search("Newly Installed").await.unwrap();
+        assert!(
+            results
+                .iter()
+                .any(|item| item.title == "Newly Installed App"),
+            "newly installed desktop entry was not found"
+        );
+    }
 
     /// Verifies that aliases find the intended system actions while an empty
     /// query continues to show only the default application list.

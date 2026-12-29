@@ -4,6 +4,7 @@ use std::{
     collections::HashMap,
     env,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use freedesktop_desktop_entry::DesktopEntry;
@@ -51,11 +52,19 @@ impl AppEntry {
 /// User directories are visited before system directories, so an entry with
 /// the same desktop ID in a higher-precedence directory wins.
 pub fn discover_apps() -> Vec<AppEntry> {
+    discover_apps_from_dirs(&desktop_dirs())
+}
+
+/// Discovers desktop applications from an explicit list of application directories.
+///
+/// Directories are visited in precedence order, so an entry with the same
+/// desktop ID in an earlier directory wins.
+pub(crate) fn discover_apps_from_dirs(directories: &[PathBuf]) -> Vec<AppEntry> {
     let mut by_id: HashMap<String, AppEntry> = HashMap::new();
     let current_desktops = current_desktops();
 
-    for directory in desktop_dirs() {
-        let Ok(read_dir) = std::fs::read_dir(&directory) else {
+    for directory in directories {
+        let Ok(read_dir) = std::fs::read_dir(directory) else {
             continue;
         };
         for entry in read_dir.flatten() {
@@ -78,6 +87,39 @@ pub fn discover_apps() -> Vec<AppEntry> {
     entries.sort_by_cached_key(|entry| entry.name.to_lowercase());
     debug!(count = entries.len(), "discovered desktop applications");
     entries
+}
+
+/// Metadata snapshot used to detect changes in desktop application directories.
+///
+/// Each tuple contains the desktop-file path, byte length, and modification
+/// time. Keeping the exact snapshot avoids hash collisions while remaining much
+/// cheaper than reparsing entries and resolving icons.
+pub(crate) type DesktopAppsFingerprint = Vec<(PathBuf, Option<u64>, Option<SystemTime>)>;
+
+/// Captures a lightweight fingerprint of desktop files in application directories.
+pub(crate) fn desktop_apps_fingerprint(directories: &[PathBuf]) -> DesktopAppsFingerprint {
+    let mut files = Vec::new();
+    for directory in directories {
+        let Ok(read_dir) = std::fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("desktop") {
+                continue;
+            }
+            let metadata = entry.metadata().ok();
+            files.push((
+                path,
+                metadata.as_ref().map(std::fs::Metadata::len),
+                metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.modified().ok()),
+            ));
+        }
+    }
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    files
 }
 
 /// Parses a desktop entry using the current desktop environment filters.
@@ -211,7 +253,7 @@ fn command_exists(command: &str) -> bool {
 }
 
 /// Returns desktop application directories in precedence order.
-fn desktop_dirs() -> Vec<PathBuf> {
+pub(crate) fn desktop_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(data_home) = env::var_os("XDG_DATA_HOME") {
         dirs.push(PathBuf::from(data_home).join("applications"));

@@ -47,6 +47,8 @@ selected item.
 - Respect `NoDisplay`, `Hidden`, `OnlyShowIn`, `NotShowIn`, and `TryExec`.
 - Prefer user entries over system entries with the same desktop ID.
 - Resolve application icons through the Freedesktop icon theme.
+- Refresh the application registry when installed desktop entries change,
+  without requiring a resident-process restart.
 - Launch applications through `gtk-launch` when available.
 - Fall back to `gio launch`, then a safe direct process launch.
 - `Terminal=true` applications must use a terminal launcher when possible.

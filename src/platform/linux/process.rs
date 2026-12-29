@@ -22,6 +22,12 @@ pub fn command_path(command: &str) -> Option<PathBuf> {
 /// Spawns a child process in its own process group and reaps it asynchronously.
 pub fn spawn_detached(mut command: Command) -> Result<()> {
     command.process_group(0);
+    // The resident daemon may itself have been launched from an editor or
+    // terminal. Do not leak that parent desktop identity into newly launched
+    // applications, or GLib-based single-instance apps may treat the child as
+    // already belonging to the parent desktop entry.
+    command.env_remove("GIO_LAUNCHED_DESKTOP_FILE");
+    command.env_remove("GIO_LAUNCHED_DESKTOP_FILE_PID");
     let mut child = command.spawn()?;
     std::thread::spawn(move || {
         if let Err(error) = child.wait() {

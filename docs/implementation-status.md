@@ -5,7 +5,8 @@
 - Default single-process CPUI launcher backend (`ui-cpui`) with search input
   and virtualized results; optional GPUI Kit backend (`ui-gpui`) remains
   available.
-- XDG, Flatpak, and Snap desktop-entry discovery.
+- XDG, Flatpak, and Snap desktop-entry discovery with automatic registry refresh
+  when desktop files change.
 - Freedesktop icon lookup.
 - Fuzzy application search using `nucleo-matcher`.
 - Query debounce, application matching, file ranking, and deduplication run on
